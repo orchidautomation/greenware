@@ -11,7 +11,7 @@ import { ICP_STANDARD, readInClay } from "./icp.ts";
 import { findSecrets, shownBack } from "./secrets.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
 import { answeredSize, sizeQuestion, sizeTakes, WHICH } from "./size-question.ts";
-import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
+import { impliedUses, loadStandards, NOT_KNOWN, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
 
 /**
  * The rules every play for a client follows, as the client sheet's `rules` part (ORCHID-763). The facts live where they
@@ -206,7 +206,9 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
 export function dropProposed(f: Factory, clientId: string, keys: readonly string[], shown: readonly Proposed[]): void {
   const p = join(clientDir(f, clientId), PROPOSED_FILE);
   if (!keys.length || !existsSync(p)) return;
-  const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key) || !shown.some((x) => Bun.deepEquals(x, s)));
+  // "Not known yet" settles nothing: what research read goes on waiting beside the question.
+  const open = loadStandards(f, clientId).filter((s) => s.rule.startsWith(NOT_KNOWN)).map((s) => s.key);
+  const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key) || open.includes(s.key) || !shown.some((x) => Bun.deepEquals(x, s)));
   if (left.length) writeJson(p, { standards: left });
   else removeFile(p);
 }

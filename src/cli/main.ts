@@ -2781,7 +2781,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, refuseStandardEmails, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, refuseStandardEmails, retireProposal, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
@@ -2811,6 +2811,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const s = setStandard(f, cid, given);
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
+    if (key === ICP_STANDARD && rule !== undefined) retireProposal(f, cid, key);
     const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
     if (ended) console.log(yellow(`  ${ended} gw client icp ${cid}`));
     const lines = constraintLines(s).trim();
@@ -2819,7 +2820,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "standards") {
     if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
-    const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
+    const { acceptProposedStandards, isProposed, loadStandards, shownRule } = await import("../core/standards.ts");
     const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[]; uses?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
@@ -2831,6 +2832,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
+      const { approvedProfile, ICP_STANDARD, isRead, notKnown, profileIsOpen } = await import("../core/icp.ts");
+      const guessed = isProposed(f, cid, ICP_STANDARD);
       const { openSizes } = await import("../core/client-rules.ts");
       const sizes = openSizes(f, cid);
       const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [] });
@@ -2838,12 +2841,15 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const { refuseClientAddresses } = await import("../core/kept-addresses.ts");
       const adopted = await askingOfAddresses((address) => acceptProposedStandards(f, cid, undefined, vouched, (texts) => refuseClientAddresses(f, cid, texts, { nothing: "Nothing was accepted", again: `gw client standards ${cid}${typedAgain(p)}`, vouched: { ...vouched, address } })));
       if (!adopted) return 1;
-      const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
+      const own = !adopted.some((x) => x.key === ICP_STANDARD) && !isRead(f, cid) && !notKnown(f, cid) && loadStandards(f, cid).some((x) => x.key === ICP_STANDARD);
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (own) console.log(`  ${ICP_STANDARD} stays as it was${guessed ? ", and research's version of it is dropped" : ""}: nobody has read it beside the wins yet. To check or change it: gw client icp ${cid}`);
+      else if (!adopted.some((x) => x.key === ICP_STANDARD) && profileIsOpen(f, cid)) console.log(`  ${ICP_STANDARD} isn't adopted: who ${cid} sells to is a question for you. Answer it: gw client icp ${cid}`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
-      if (sizes) {
+      // While the profile is a question research's isn't taken, and the question covers its size.
+      if (sizes && adopted.some((x) => x.key === ICP_STANDARD)) {
         for (const l of wrap(`Two company sizes: ${sizes.says} This took research's. To take the one in Clay instead:`, termWidth())) console.log(yellow(l));
         console.log(`  gw client standard ${cid} ${ICP_STANDARD} --rule ${quoted(sizes.clay)}${adopted.find((x) => x.key === ICP_STANDARD)?.implementation ? ' --impl "<how to apply it>"' : ""}\n`);
       }

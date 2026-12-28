@@ -1,0 +1,29 @@
+{
+  "standards": [
+    {
+      "key": "customer.definition",
+      "rule": "An account is a customer when it has a Closed Won opportunity in Salesforce, including sub-brands and acquired products that share its domain **(confirm)**.",
+      "implementation": "suppression_check (t_suppress) flags customers by domain"
+    },
+    {
+      "key": "reach.company.exclude",
+      "rule": "Never prospect customers, open opportunities, partners or competitors (ServiceTitan, servicetitan.com), across every account sharing the domain or company LinkedIn.",
+      "implementation": "suppression_check (t_suppress), which fails closed"
+    },
+    {
+      "key": "reach.person.exclude",
+      "rule": "Never contact people who opted out, or anyone contacted in the last 90 days **(confirm)**.",
+      "implementation": "unknown: no opt-out or last-contacted field found in the workspace **(confirm)**"
+    },
+    {
+      "key": "persona.default",
+      "rule": "Field service leaders: VP or Director of Field Service, Head of Service Operations, COO **(confirm)**.",
+      "implementation": ""
+    },
+    {
+      "key": "icp.company.default",
+      "rule": "Field service businesses in North America, mid-market (about 50 to 1,000 employees) **(confirm)**: confirm the size band with a closed-won backtest.",
+      "implementation": ""
+    }
+  ]
+}

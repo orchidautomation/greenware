@@ -450,5 +450,5 @@ test("keeping a rule is no correction, and a rule changed only where the page hi
   expect(kept).toMatchObject({ kind: "approved", corrected: [], same: ["rules.reach.company.exclude"] });
   propose("Never contact +1 415 555 0199 or their team");
   expect(yes("reach.company.exclude=2")).toMatchObject({ corrected: [{ key: "rules.reach.company.exclude" }], same: [] });
-  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("0199");
+  expect(loadStandards(t.f, "acme").find((x) => x.key === "reach.company.exclude")!.rule).toContain("0199");
 });

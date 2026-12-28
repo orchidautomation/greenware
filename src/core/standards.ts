@@ -238,6 +238,9 @@ export function confirmSaved(clientId: string, file: string, what: string, wrote
   throw new FactoryError(`Not saved: clients/${clientId}/${file} doesn't hold ${what} after writing it, so something else changed the file at the same time. Check the file, then run the command again.`);
 }
 
+/** How the customer profile's standard starts once a person said that it isn't known yet (icp.ts writes it). */
+export const NOT_KNOWN = "Not known yet:";
+
 /** What onboarding proposes (no version or author yet; golden records are added by a person). */
 export const ProposedStandards = z.object({
   standards: z.array(z.object({ key: Standard.shape.key, rule: z.string().min(1), implementation: z.string().default("") })),
@@ -270,8 +273,9 @@ export const shownRule = (rule: string): string => (findSecrets(rule).length ? "
 /**
  * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
  * it holds a secret or an email address stops all of them. A customer profile a person already approved beside the client's wins stays:
- * research's guess would replace it and cancel the approval. `ask` refuses what only a person can say belongs there
- * (kept-addresses.ts), before anything is saved.
+ * research's guess would replace it and cancel the approval. While the profile is a question for a person, research's
+ * guess would answer it for them, so it goes on waiting in the file. One already in force, and read beside no win yet, stays too.
+ * `ask` refuses what only a person can say belongs there (kept-addresses.ts), before anything is saved.
  */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }, ask?: (texts: string[]) => void): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
@@ -284,11 +288,43 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
     if (mail) throw new FactoryError(`Nothing was accepted: ${noEmail(clientId, emailsIn(`${mail.rule}\n${mail.implementation}`)[0]!)}. It is in the proposed ${mail.key}: take it out of clients/${clientId}/standards.proposed.json and accept again`);
     ask?.(proposed.standards.flatMap((s) => [s.rule, s.implementation]));
     // Required here because icp.ts imports this module.
-    const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
-    const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
+    const { approvedProfile, ICP_STANDARD, isRead, profileIsOpen } = require("./icp.ts") as typeof import("./icp.ts");
+    const open = profileIsOpen(f, clientId);
+    const own = !isRead(f, clientId) && loadStandards(f, clientId).some((s) => s.key === ICP_STANDARD && !s.rule.startsWith(NOT_KNOWN));
+    const keep = open || own || approvedProfile(f, clientId) ? ICP_STANDARD : null;
+    const waits = open && !own ? proposed.standards.filter((s) => s.key === keep) : [];
     const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { ...s, uses: impliedUses(f, clientId, s.implementation), by, vouched }));
-    removeFile(p);
+    if (waits.length) writeJson(p, { standards: waits });
+    else removeFile(p);
     return out;
+  });
+}
+
+/** Whether research's proposal for `key` waits to be accepted. A file nobody can read has none. */
+export function isProposed(f: Factory, clientId: string, key: string): boolean {
+  const file = "standards.proposed.json";
+  const p = join(clientDir(f, clientId), file);
+  try {
+    return existsSync(p) && parseClientJson(readFile(p), ProposedStandards, clientId, file).standards.some((s) => s.key === key);
+  } catch (e) {
+    if (e instanceof ClientFileError) return false;
+    throw e;
+  }
+}
+
+/** A person said it themselves, so research's guess at `key` waits for nobody any more. A file nobody can read stays for them. */
+export function retireProposal(f: Factory, clientId: string, key: string): void {
+  const p = join(clientDir(f, clientId), "standards.proposed.json");
+  withClientLock(f, clientId, () => {
+    if (!existsSync(p)) return;
+    try {
+      const { standards } = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
+      const left = standards.filter((s) => s.key !== key);
+      if (!left.length) removeFile(p);
+      else if (left.length < standards.length) writeJson(p, { standards: left });
+    } catch (e) {
+      if (!(e instanceof ClientFileError)) throw e;
+    }
   });
 }
 

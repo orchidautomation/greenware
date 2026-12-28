@@ -16,6 +16,8 @@ export const ICP_LIMITS = {
   minCompanies: 30,
   /** A profile that holds 80% of the wins describes the business. Below that, more than one win in five is a company every play would skip. */
   holds: 0.8,
+  /** A stated profile that holds under 20% of the wins gw can place isn't who the client sells to now. It may still be who it wants next, so only a person says so. */
+  fits: 0.2,
   /** An added country or industry has to hold 5% of the wins, so a one-off win never widens the profile. */
   minShare: 0.05,
   /** "Far less often" is under half the win rate, with 95% ranges that don't overlap. A smaller gap is ordinary variation between markets. */
@@ -40,6 +42,8 @@ export const ICP_LIMITS = {
   maxDeals: 1_000,
   /** Ids listed per question to Clay. */
   maxIds: 50_000,
+  /** The most ids one page of `audiences records search-ids` holds (its --help). Each page waits for the one before it. */
+  pageIds: 10_000,
 } as const;
 
 export const PARTS = ["size", "countries", "industries"] as const;

@@ -254,6 +254,8 @@ test("a correction on the client's page saves no address, and says which command
       ["handoff.owner", 'gw client standard acme handoff.owner --rule "<the same words>"'],
       ["rules.icp.company.default", 'gw client standard acme icp.company.default --rule "<the same words>"'],
       ["fields.closed_won", "write the line without the address"],
+      // Who the client sells to: an answer to that question, and each of its limits.
+      ...["rule", "question", "size", "never"].map((x) => [`icp.${x}`, "write the line without the address"] as const),
     ] as const) {
       const said = await refusedPage(`${line}=Riley Novak, ${address}, asks first`);
       expect([line, said.includes("has an email address"), said.includes(command), HELD.test(commands(said).replace(/^.*"<the same words>"/, ""))]).toEqual([line, true, true, false]);

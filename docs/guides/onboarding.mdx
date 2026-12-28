@@ -207,24 +207,15 @@ Research ends with one page: the client's ideal customer beside its own wins, wh
 
 ```txt
 $ gw client sheet acme
-acme: 1 question for you, 3 known, 6 guesses, 13 gaps (read 2026-12-27)
+acme: 3 known, 5 guesses, 10 gaps (read 2026-12-28)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
 
-1 question first (nothing is approved until you answer it)
-  ? Which company size is right? Clay's business context says 200–2,000
-    employees, and research proposes 50–1,000 employees.
-    1. Clay's business context: Field service companies with 200–2,000
-       employees in North America.
-    2. Research: Field service businesses in North America, mid-market (about
-       50 to 1,000 employees): confirm the size band with a closed-won backtest.
-    To answer: --correct "rules.icp.company.default=<number>"
-
-Nothing below needs an answer from you. Correct a guess if it is wrong. A gap is
+Nothing here needs an answer from you. Correct a guess if it is wrong. A gap is
 what gw couldn't find out, and it doesn't stop you from approving.
 
 Ideal customer profile
-  gap    There is no profile to approve yet.
+  guess  Who it sells to: not known yet. No play targets by a customer profile.
   …
 
 Who must never be contacted
@@ -245,22 +236,39 @@ Sales reps
 What the client's fields mean
   gap    New business: not known yet.
          fields.new_business; no value of "Opportunity Type" reads as new
-         business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1)
+         business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1).
+         Those are Salesforce record type ids. Their names are in Salesforce
+         Setup, under Object Manager, Opportunity, Record Types: open one, and
+         its id is in the page's address. To say so, correct fields.new_business
+         to the id that means new business
   known  Closed-won means the deal field "Stage" is "Closed Won".
   known  Closed-lost means the deal field "Stage" is "Rejected".
+
+Couldn't be read this time
+  Its reps: Clay's users couldn't be read, so no name or email is proposed
 
 With every line's key, evidence and full list of values:
   gw client sheet acme --all
 
-1 question still open. Nothing is approved until you answer it.
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect a26e75bb31fe \
-        --correct "rules.icp.company.default=<1 or 2>"
+next: gw client approve acme --expect cbec33ee168e
 ```
 
 - **Questions** are at the top, when there are any, and the first line counts them: they are all that waits for you. They are places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
-- **Two sources with another company size** are one of those questions. When Clay's business context and research's proposal each give one size in numbers and the two differ, the page shows both texts whole, and Enter settles nothing. The number saves that text as the rule, and so does its source (`Clay`, `research`) or its size (`200-2,000`). For any other size, write the whole rule in double quotes with the size in it: `"HVAC companies with 300-900 employees"`. gw saves exactly those words. Without the quotes it asks again, because it can't tell a rule from `wait for Dana, 200-2000 employees`, and prints your words with the quotes to send if they are the rule. gw compares nothing it would have to guess: a text with no numbers ("mid-market") or with two sizes asks no question.
+- **Two sources with another company size** are one of those questions. When Clay's business context and research's proposal each give one size in numbers and the two differ, the page shows both texts whole, and Enter settles nothing:
+
+  ```txt
+    ? Which company size is right? Clay's business context says 200–2,000
+      employees, and research proposes 50–1,000 employees.
+      1. Clay's business context: Companies with 200–2,000 employees in North
+         America.
+      2. Research: Field service businesses in North America, mid-market (about
+         50 to 1,000 employees): confirm the size band with a closed-won backtest.
+      To answer: --correct "rules.icp.company.default=<number>"
+  ```
+
+  The number saves that text as the rule, and so does its source (`Clay`, `research`) or its size (`200-2,000`). For any other size, write the whole rule in double quotes with the size in it: `"HVAC companies with 300-900 employees"`. gw saves exactly those words. Without the quotes it asks again, because it can't tell a rule from `wait for Dana, 200-2000 employees`, and prints your words with the quotes to send if they are the rule. gw compares nothing it would have to guess: a text with no numbers ("mid-market") or with two sizes asks no question. Nor does the page ask it while who the client sells to is itself the question, as on the page above: then neither size is saved until you answer that one.
 - **An owner Clay names two ways** is a question that shows each person with the deals that say so, and recommends neither. Approving as recommended holds what that owner has. Pick a person by number, or write who it is:
 
   ```txt
@@ -289,12 +297,12 @@ next: gw client approve acme --expect a26e75bb31fe \
 
   To leave one undecided, answer that line with `hold for now`. That holds for this yes only: the next yes without it saves the guess.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
-- A stage is an open one only when the CRM's closed flag is on for no deal in it. That line stays a guess until you approve it: Clay's search answers a no and an empty flag alike, so all of those deals could be blank. It says for how many: `"Is Closed" is no, or not filled in, for all 200`. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
+- A stage is an open one only when the CRM's closed flag is on for no deal in it. That line stays a guess until you approve it: Clay's search answers a no and an empty flag alike, so all of those deals could be blank. It says for how many: `"Is Closed" is no, or not filled in, for all 200`. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct 'fields.closed_won=Closed Won, Signed'`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct 'fields.closed_unclear=As open'` (or `As closed-won`, `As closed-lost`).
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
-- An ideal customer gw can't turn into limits it can count ("founders we like") is shown as a rule instead, and plays follow the words as they stand. Give the limits to replace it: `--correct "icp.size=50-1,000"`.
-- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many don't: `yes on 52 people; no, or not filled in, on 1,948`. Clay's search answers a stored no and an empty field alike, so gw can't tell you which it is. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. That line then reads `no, or not filled in, means do not contact`, and it does mean both: nobody whose field is empty is contacted. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct "fields.do_not_contact_value=<1 or 2>"`.
+- An ideal customer gw can't turn into limits it can count ("founders we like") is a question. Approving without an answer saves "not known yet": no play targets by those words, and each asks whom to target. Give the limits to answer it: `--correct 'icp.size=50-1,000'`.
+- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many don't: `yes on 52 people; no, or not filled in, on 1,948`. Clay's search answers a stored no and an empty field alike, so gw can't tell you which it is. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct 'fields.do_not_contact_value=no'`. That line then reads `no, or not filled in, means do not contact`, and it does mean both: nobody whose field is empty is contacted. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct 'fields.do_not_contact_value=<1 or 2>'`.
 - What gw counted that speaks against a line is always under it, also after you approved it: `no, or not filled in, for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
@@ -325,14 +333,13 @@ Fix lines and approve in one command. Name each line by its key:
 
 ```bash
 gw client approve acme --expect 55fd02aac545 \
-  --correct 'rules.icp.company.default=1' \
   --correct 'rules.persona.default=Heads of field service at companies with 50 or more technicians'
 ```
 
 Some words don't say everything they would save: a company size that Clay has to count, or a rep without "active" or "left". gw then shows what they would save and approves nothing, until you run the command it ends with:
 
 ```txt
-$ gw client approve acme --expect 55fd02aac545 --correct "icp.size=50-1,000"
+$ gw client approve acme --expect 55fd02aac545 --correct 'icp.size=50-1,000'
 Nothing is saved yet. Your words would save this:
 
   icp.size
@@ -343,7 +350,7 @@ Nothing is saved yet. Your words would save this:
     is ruled out.
 
 If that is right, this approves the whole sheet with it:
-next: gw client approve acme --expect 0ca250446914 --correct "icp.size=50-1,000"
+next: gw client approve acme --expect 0ca250446914 --correct 'icp.size=50-1,000'
 ```
 
 What you type is saved as you typed it, and a line you keep isn't touched. gw refuses a person's email address or phone number in a correction, except on a rep's own line, and it refuses one at the client's own domain too when it may be a rep's (it is on the rep list, stands beside an owner ID, or a play waits with its question about the reps). The message then names the command that asks you whether the address belongs there. The reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. No email address is ever saved in a client standard, not even one at the client's own domain: reps go on the rep list. A rule research proposed with one in it stays off the page's yes, with the line saying how to settle it, and one in Clay's profile is saved as `(email left out)`. When a rule already in force holds an address, or any rule a phone number, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
@@ -467,13 +474,15 @@ next: gw client standard acme customer.definition --rule "…" \
         --golden "companies:<record id>=<expected>"
 ```
 
-When Clay's business context and research give two company sizes and nobody has said which is right, it names both, says that it took research's, and prints the command that takes the one in Clay:
+When who the client sells to is still [a question](/reference/troubleshooting#gw-client-standards-icpcompanydefault-isnt-adopted), only the other four are adopted, and gw prints the command that answers it.
+
+Otherwise, when Clay's business context and research give two company sizes and nobody has said which is right, it names both, says that it took research's, and prints the command that takes the one in Clay:
 
 ```txt
 Two company sizes: Clay's business context says 200–2,000 employees, and
 research proposes 50–1,000 employees. This took research's. To take the one in
 Clay instead:
-  gw client standard acme icp.company.default --rule "Field service companies with 200–2,000 employees in North America."
+  gw client standard acme icp.company.default --rule "Companies with 200–2,000 employees in North America."
 ```
 
 The twin's sample play then reaches Gate A with a `## Standards` table in its plan that names the node for each one, for example `` | `customer.definition` | node 4, Suppression check (`t_suppress`) | … | ``.
@@ -524,7 +533,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Approve the profile, on the sheet or here, before you run `gw client standards acme --accept` on its own: accepting puts research's rewording of the profile in force, and the reading of the client's own words is then no longer used.
+A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Approve the profile, on the sheet or here, before you run `gw client standards acme --accept` on its own. While the profile is a question for you, that command adopts every other standard and leaves research's rewording of the profile waiting.
 
 ```bash
 gw client icp acme
@@ -571,11 +580,13 @@ The wins open the decision; you make it. Copy the command under the option you w
 
 - **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
 - **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
-- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
+- **Is it new business?** When Clay's deal types don't say, the wins hold renewals and expansions too. The output says so and names the types. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
 
 ```bash
 gw client approve acme --expect <code> --correct 'fields.new_business=New Logo, Outbound'
 ```
+
+In a Salesforce CRM the types can be ids such as `0123x000000QaBcAAK`. Those are record types. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Answer with the id that means new business (`--correct 'fields.new_business=0123x000000QaBcAAK'`; the first 15 characters are enough).
 
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
 
@@ -601,6 +612,52 @@ Not saved yet. With your corrections, every play would follow:
 To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
+#### When few of the past wins fit
+
+A stated profile that fits fewer than one in five of the past wins may be old, wrong or a plan. Only a person knows, so gw never offers it for a plain yes. It asks, with the facts beside it:
+
+```txt
+Acme: none of its 260 past wins fits what was stated (Entertainment or Music),
+so no play targets by it until a person says who the client sells to.
+
+Stated in Clay's business context.
+Counted: 260 won and 223 lost companies in the last 12 months. The wins, most
+first: industries Software (80), Retail (60), Construction (50); countries
+United States (210), Canada (50); employees 51–200 (170), 201–500 (60),
+1,001–5,000 (30).
+
+1. Not known yet (what a plain yes approves)
+   Plays target: nothing by a customer profile, until somebody says who the
+   client sells to.
+   Every play asks whom to target instead.
+
+2. Target what was stated
+   Plays target: any size; any country; Entertainment or Music (3 companies in
+   Clay).
+   0 of its 260 past wins (0%) fit.
+
+Which industries does the client sell to?
+  Software (80 of 260 past wins)
+  Retail (60 of 260 past wins)
+  Construction (50 of 260 past wins)
+  Hospital and Health Care (40 of 260 past wins)
+  Field Services (30 of 260 past wins)
+```
+
+Answer with as many as are right, in one command. It shows what that saves before it saves anything:
+
+```bash
+gw client icp acme --set "industries=Software, Retail"
+```
+
+On the client sheet it is the same one question, with the same choices by number: `--correct 'icp.industries=2'`, or `--correct 'icp.industries=2, 3'` for several. In `gw start`, type `2` or `2, 3`. Names work too: `--correct 'icp.industries=Software, Retail'`. When it is the size or the country that leaves the wins out, gw asks about that instead.
+
+A field that is blank on more than one win in five says how many wins it is known for: `employees 51–200 (20), 201–500 (10), known for 30 of 75 wins`.
+
+A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Until you answer, each play also reads the client's own words, marked as not agreed yet, so nothing they rule out is lost. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
+
+A text that only describes the client ("Acme helps ambitious teams run repeatable marketing, revenue, event, or global programs") gets the same question. It is shown once, whole, as background, and you are never asked what a piece of it rules out.
+
 #### How the client's words are read
 
 Code can't read free text safely: a "no" can stand anywhere near the market it means, and "we are based in Canada" wants nothing there. So gw reads a market as a target by itself only when the whole block around it is a bare list of markets and sizes. A block is everything between two headings, or the whole text when there are none. A profile written like this needs nothing from you:
@@ -615,6 +672,28 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 - Retail
 ```
 
+"US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
+
+The whole profile has to be one group of companies, because plays get one filter. gw reads it without a question when it is written in one of two ways:
+
+- Each kind under its own label, and nothing else said there: `Industry: Retail, Software`, `Country: US`, `Size: 50-500 employees`. The label is the kind's name and nothing more; `Industry or vertical:` isn't one.
+- One phrase that ties the kinds with "in" and "with": `Retail and software companies in the US with 50-500 employees`.
+
+Anything else is a question about the whole profile. A comma, a slash, "and", "or" or "both" between two kinds, kinds on lines without labels, parts under headings of different segments, a kind that comes back later, or another sentence beside the phrase could each mean two groups:
+
+```txt
+Which of these are targets, and which never?
+  Retail companies and companies in the US
+They may mean only companies that match all of these, or companies that match
+any one of these. gw can target the first: give its limits. It can't make one
+filter of the second: approve without an answer, and each play asks whom to
+target.
+```
+
+Plays that searched for retail companies in the US would miss most of that client's customers. A profile that names a US state is a question too, because gw filters by country: it asks whether "Georgia" is the state or the country. "Jersey" and "Lebanon" are asked about in the same way.
+
+An example is not a limit. "Strong fits include music companies, revenue teams and firms that run events" says who some of the customers are, and nothing about who is out. A list with one item gw can't read says nothing either: with "retail, software and field teams", nobody can tell whom plays should skip. So a limit is taken only from a sentence that is understood whole, and gw asks about the others in full, one question for all of them.
+
 What stands under a heading like `Never`, `Exclude` or `Not a fit` is all ruled out. Any other block ("We sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, ❌) is in doubt as a whole. So is one under a heading that could be about the client itself, such as `Company` or `Staff`: write `Target companies` instead. gw targets nothing in it, recommends nothing, and shows the client's lines in full with one question:
 
 ```txt
@@ -624,36 +703,47 @@ Never: not settled for the lines below.
 Which of these are targets, and which never?
   Commercial HVAC and construction contractors in the US, 20-200 employees,
   running ServiceTitan. No residential-only shops.
+They may mean only companies that match all of these, or companies that match
+any one of these. gw can target the first: give its limits. It can't make one
+filter of the second: approve without an answer, and each play asks whom to
+target.
 To answer ("any" where there is no limit, "none" where nothing is ruled out),
 and see what that saves:
   gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"
 ```
 
-Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there.
+Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there. Don't know yet? The page also has a command that approves "not known yet":
 
-Most of the time you don't have to type it, because the research agent has proposed how to read those lines. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
+```txt
+Until then each play reads these words too, marked as not agreed yet, so nothing
+they rule out is lost.
+To approve "not known yet", so no play targets by a customer profile until you
+answer:
+  gw client icp acme --accept --expect 66f107b5abf9
+```
+
+Often you don't have to type it, because the research agent has proposed how to read those lines. gw takes its targets only from sentences the agent could read whole: "running ServiceTitan" above is nothing Clay's companies hold, so that sentence stays your question. Written as "Commercial construction contractors in the US with 20-200 employees", with "residential-only shops" under `## Never`, the agent's reading stands. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
 
 ```txt
 Plays target: 20–200 employees; United States; Construction.
 Never: only what is in words, below.
 What else the lines below say is kept in words, and in no filter.
-gw can't check this, so plays may still find such companies: No residential-only
-shops.
+gw can't check this, so plays may still find such companies: Not a fit:
+residential-only shops.
 
 Check first
 - Construction, United States and 20–200 employees are targets only because the
-  agent read this line so: "Commercial HVAC and construction contractors in the
-  US, 20-200 employees, running ServiceTitan. No residential-only shops". It
-  took this for a "never": "No residential-only shops".
+  agent read this line so: "Commercial construction contractors in the US with
+  20-200 employees".
 
-To approve:  gw client icp acme --accept --expect 61d01a38264d
+To approve:  gw client icp acme --accept --expect b46baf7be349
 ```
 
-Read those lines first: an agent can take "Canada was a push for us through 2024 and we have since handed it to a reseller" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
+Read those lines first: an agent can take "Canada was a push for us before a reseller took it over" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
 
 One yes approves them all, and gw doesn't ask again. To change something, correct the part it sets (`--set industries="Construction, Consumer Services"`). A change the deals suggest is shown beside them and never marked `(recommended)`, because the counts rest on a reading only the agent could make: you pick one of the two options.
 
-`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction in the US, retail in Canada" becomes one filter, so plays also look for retail in the US.
+`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction or retail in the US or Canada" becomes one filter, so plays look for both in both. "Construction in the US, retail in Canada" is two groups, so gw asks.
 
 gw checks the agent's reading before you see it. Each quote has to be in one line word for word, and each name has to be one Clay's companies hold (or a real country). A target is refused while a "no" or a word of doubt in its line, its heading or the lines around it isn't accounted for. The agent gets one more try; what still doesn't hold becomes the question above.
 

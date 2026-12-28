@@ -379,5 +379,8 @@ test("gw start: proposed standards that hold a password are not accepted, and it
   expect([code, said.replace(/\s+/g, " ")]).toEqual([0, expect.stringContaining("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it")]);
   expect(said.replace(/\s+/g, " ")).toContain("gw client standards acme --accept --not-a-secret");
   expect(said).not.toContain(secret);
-  expect(existsSync(join(home, "factory", "clients", "acme", "standards.json"))).toBe(false);
+  // The plain yes saved the one line that needed no proposal: who the client sells to isn't known yet.
+  const saved = JSON.parse(readFileSync(join(home, "factory", "clients", "acme", "standards.json"), "utf8")).standards as { key: string; rule: string }[];
+  expect(saved.map((x) => [x.key, x.rule.slice(0, 14)])).toEqual([["icp.company.default", "Not known yet:"]]);
+  expect(JSON.stringify(saved)).not.toContain(secret);
 });

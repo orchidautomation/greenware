@@ -279,15 +279,28 @@ test("a researched client with accepted standards reaches Gate A on the scripted
   expect(run("client", "login", "acme").code).toBe(0);
   const proposed = join(root, "clients", "acme", "standards.proposed.json");
 
-  // Research proposes the five core standards; accepting adopts them and clears the proposal.
+  // Research proposes the five core standards. Accepting adopts four: gw can't read all of who the client sells to
+  // ("Field service companies …", in a workspace that lists no industries), so that one waits for a person's answer.
   expect(run("client", "research", "acme").code).toBe(0);
   const keys = JSON.parse(readFileSync(proposed, "utf8")).standards.map((s: { key: string }) => s.key);
   const core = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
   expect([...keys].sort()).toEqual([...core].sort());
   const accepted = run("client", "standards", "acme", "--accept");
   expect(accepted.code).toBe(0);
-  expect(accepted.out).toContain("✓ Adopted 5 standards for acme.");
+  expect(accepted.out).toContain("✓ Adopted 4 standards for acme.");
+  expect(accepted.out).toContain("icp.company.default isn't adopted: who acme sells to is a question for you. Answer it: gw client icp acme");
+  // Clay and research give two sizes, and neither was taken: the question covers it, so nothing says that research's was.
+  expect(accepted.out).not.toContain("Two company sizes");
+  const set = (countries: string) => ["client", "icp", "acme", "--set", "size=200-2,000", "--set", `countries=${countries}`, "--set", "industries=any", "--set", "never=none"];
+  expect(run(...set("Canada")).err).toContain('no company in Clay has the country "Canada". Its companies have no country there, so answer that part with "any".');
+  // These companies hold no size, country or industry to count by, so a person says it in words instead.
+  expect(run(...set("any")).err).toContain("Clay's companies have no employee count field to filter on");
+  expect(run("client", "standard", "acme", "icp.company.default", "--rule", "Field service companies with 200-2,000 employees in North America").code).toBe(0);
+  const inForce = JSON.parse(readFileSync(join(root, "clients", "acme", "standards.json"), "utf8")).standards.map((s: { key: string }) => s.key);
+  expect([...inForce].sort()).toEqual([...core].sort());
+  // Research's guess waits for nobody any more, so the client is ready.
   expect(existsSync(proposed)).toBe(false);
+  expect(run("client", "list").out).toMatch(/^acme .* ready /m);
   // A standard the sample plan has no node for is mapped "n/a" with a reason, and still passes Plan.
   expect(run("client", "standard", "acme", "naming.prefix", "--rule", "Prefix every play's audiences with ACME").code).toBe(0);
 

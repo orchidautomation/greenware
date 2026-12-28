@@ -12,7 +12,7 @@ import { liveNowLines } from "../src/cli/live-now.ts";
 import { runStart } from "../src/cli/start.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { type ClientPart, factsHash, type SheetFact } from "../src/core/client-facts.ts";
-import { buildSheet, previewSheet } from "../src/core/client-sheet.ts";
+import { buildSheet, previewSheet, refreshSheet } from "../src/core/client-sheet.ts";
 import { type Factory, loadFactory, stateDir } from "../src/core/factory.ts";
 import { listPlays, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { savePause } from "../src/core/pause-record.ts";
@@ -30,7 +30,8 @@ const flat = (lines: readonly string[]) => Bun.stripANSI(lines.join(" ")).replac
 const AT = "2026-12-01T00:00:00.000Z";
 const REP = "reps.005SIM000000001AAA";
 const RILEY = "Riley Novak, riley@fernwick.example, active";
-const CLAY = "Field service companies with 200–2,000 employees in North America";
+/** What the "two-sizes" twin's business context says: words gw understands, so its size is a question of its own (ORCHID-745). */
+const CLAY = "Companies with 200–2,000 employees in North America";
 /** A read in which Clay names two people for every owner: the client's page asks who each is. An owner with no name in Clay is no question there. */
 const twoNames = (f: Factory, client: string) => {
   const { mac: _, ...r } = loadReps(f, client);
@@ -45,7 +46,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
   const asked: Array<{ q: string; since: string }> = [];
   let said: string[] = [];
   beforeAll(async () => {
-    for (const [k, v] of Object.entries({ GW_CLAY: "twin", GW_RUNNER: "scripted", GW_TWIN_WORKSPACE: "seeded", GW_NO_UPDATE_CHECK: "1" })) {
+    for (const [k, v] of Object.entries({ GW_CLAY: "twin", GW_RUNNER: "scripted", GW_TWIN_WORKSPACE: "seeded", GW_SCENARIO: "two-sizes", GW_ONBOARD_SCENARIO: "two-sizes", GW_NO_UPDATE_CHECK: "1" })) {
       env[k] = process.env[k];
       process.env[k] = v;
     }
@@ -114,24 +115,28 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     expect(loadReps(g, "initech").reps).toMatchObject([{ name: "Riley Novak", email: "riley@fernwick.example", status: "active" }]);
   });
 
-  test("a line that the yes itself changes isn't shown as changed by a rep's correction", () => {
+  test("a line that the yes itself changes isn't shown as changed by a rep's correction", async () => {
     for (const args of [["add", "globex", "--domain", "globex.example"], ["login", "globex"], ["research", "globex"]]) expect([args, gw("client", ...args).code]).toEqual([args, 0]);
     const path = join(f.root, "clients", "globex", "standards.proposed.json");
     const { standards } = JSON.parse(readFileSync(path, "utf8")) as { standards: Array<{ key: string; rule: string }> };
-    // Research names no size, so there is nothing to ask: the yes takes its words, and the reading of Clay's is an old one by that.
+    // Research names no size, so there is nothing to ask.
     writeFileSync(path, JSON.stringify({ standards: standards.map((x) => (x.key === "icp.company.default" ? { ...x, rule: "Mid-market field service businesses" } : x)) }));
+    // In words, and with no command: the sheet is corrected at a prompt too.
+    const reworded = buildSheet(f, "globex").sections.flatMap((x) => x.facts).filter((x) => x.key.startsWith("check_")).map((x) => x.says);
+    expect(reworded[0]).toBe("The stated profile changed since this reading: research's proposed icp.company.default standard now says something else. The counts here are from before that.");
+    expect(reworded.join(" ")).not.toContain("gw client");
+    await refreshSheet(f, "globex");
     twoNames(f, "globex");
     const { hash } = buildSheet(f, "globex");
     const says = (corrections: string[]) => {
       const o = previewSheet(f, "globex", { expect: hash, corrections });
       if (o.kind !== "approved") throw new Error(o.kind);
-      return { moved: o.moved, corrected: o.corrected.map((c) => c.key), checks: o.sheet.sections.flatMap((x) => x.facts).filter((x) => x.key.startsWith("check_")).map((x) => x.says) };
+      return { moved: o.moved, corrected: o.corrected.map((c) => c.key), now: o.sheet.sections.find((x) => x.id === "icp")!.facts.find((x) => x.key === "rule") };
     };
-    const { moved, corrected, checks } = says([`${REP}=${RILEY}`]);
+    const { moved, corrected, now } = says([`${REP}=${RILEY}`]);
     expect([moved, corrected]).toEqual([[], [REP]]);
-    // In words, and with no command: the sheet is corrected at a prompt too.
-    expect(checks[0]).toBe("The stated profile changed since this reading: the icp.company.default standard (v1) now says something else. The counts here are from before that.");
-    expect(checks.join(" ")).not.toContain("gw client");
+    // Nobody has said who it sells to in words gw can be sure of, so that is what the yes itself saves (ORCHID-745).
+    expect(now).toMatchObject({ state: "confirmed", says: expect.stringContaining("not known yet") });
   });
 
   const SIZE = "rules.icp.company.default";
