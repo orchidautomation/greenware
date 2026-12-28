@@ -460,6 +460,8 @@ export function publishNeeds(f: Factory, play: PlayState): string | null {
 }
 
 const PUBLISHES = "A gw retry before that publishes the play: gw then approves the request itself";
+/** The same while something else stops Publish first: a retry only stops there again until that is put right. */
+const PUBLISHES_LATER = "A gw retry only stops again until what stops it is put right. After that, with the request still open, it publishes the play: gw then approves the request itself";
 
 /** What the person does about an earlier publish, and then says go: once nothing else is in the way of publishing. */
 function settleFirst(play: PlayState, first: EarlierPublish): Next {
@@ -491,7 +493,8 @@ function personFirst(f: Factory, play: PlayState, n: Next, run?: RunInspection):
   const said = first.about.every((x) => n.reason.includes(x)) ? n.reason : `${n.reason}. First: ${first.why}`;
   // A plain retry approves the request: said beside each one, however the step came about.
   const warns = first.undecided && n.command === `gw retry ${refString(play)}` && !said.includes(PUBLISHES);
-  return { ...n, needsHuman: true, reason: warns ? `${said}. ${PUBLISHES}` : said, ...(alternatives ? { alternatives } : {}) };
+  const stopsAgain = warns && (approvalGone(f, play) || publishWaits(f, play));
+  return { ...n, needsHuman: true, reason: warns ? `${said}. ${stopsAgain ? PUBLISHES_LATER : PUBLISHES}` : said, ...(alternatives ? { alternatives } : {}) };
 }
 
 /** What every view says first of a play at Publish with an earlier publish open, and that a retry publishes where it does. */
