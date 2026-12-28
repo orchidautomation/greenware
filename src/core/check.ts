@@ -193,7 +193,7 @@ export function runCredits(read: ReadJson, from: number): RunCredits {
  * record was said to cost, times the runs observed, and that total against the most a month was, prorated over the
  * window (at least a week, so one early batch isn't read as a month's overspend). Where Gate B couldn't tell what a month
  * costs, the number of runs is held against the plan's; with neither, once it has run, a note says that a month can't be
- * compared. The worse of the two is reported. The estimate of a fan-out graph is a per-item floor, so there is nothing to
+ * compared, whatever else is known of it. The worse of the two is reported. The estimate of a fan-out graph is a per-item floor, so there is nothing to
  * compare a run with until one was measured. Every run in the window counts; the detail says how many had their own
  * credits read.
  */
@@ -210,10 +210,10 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   const from = windowStart(live, now);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
   if (!window.length) return { notes: [] };
-  // Said only when it has run and a run's cost is known but a month's isn't: with no cost or no run there is nothing to compare.
+  // A figure of 0 is one to compare with; only null is none. Until it has run it has spent nothing, so there is nothing to say.
   // A function's month is its callers' to say, and none of theirs is read here.
-  const notes = !told || perMonth || volume || live.kind === "function" ? [] : [`what it spends in a month can't be compared: what a month costs wasn't known${kept ? " at Gate B" : ""}, and the plan doesn't say how many runs a month it counts on`];
-  if (!perRun && !perMonth && !volume) return { notes };
+  const notes = perMonth !== null || volume !== null || live.kind === "function" ? [] : [`what it spends in a month can't be compared: ${told ? `what a month costs wasn't known${kept ? " at Gate B" : ""}` : "there is no figure of what a month costs"}, and the plan doesn't say how many runs a month it counts on`];
+  if (perRun === null && perMonth === null && volume === null) return { notes };
   const known = credits();
   let priced = window.flatMap((r) => known?.get(r.runId) ?? []);
   if (!priced.length) {
@@ -226,17 +226,20 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   const days = Math.max(7, (now.getTime() - from) / DAY);
   const share = Math.min(days, 30) / 30;
   const since = `since ${day(new Date(from).toISOString())}`;
+  // Nothing is a number of times 0: whatever it spent is over that, and spending nothing is not.
+  const over = (is: number, said: number) => (said > 0 ? is / said : spent > 0 ? Infinity : 0);
+  const by = (r: number) => (r === Infinity ? "over" : `${times(r)}×`);
   const checks = [
-    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${times(r)}× ${runSaid}` } : null,
-    perMonth ? { ratio: spent / (perMonth * share), title: (r: number) => `~${spent} credits ${since}, ${times(r)}× ${monthSaid}` } : null,
-    volume ? { ratio: window.length / (volume * share), title: (r: number) => `${plural(window.length, "run")} for ~${spent} credits ${since}, ${times(r)}× the plan's ${plural(Math.round(volume), "run")} a month` } : null,
-  ].filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.ratio));
-  const worst = checks.sort((a, b) => b.ratio - a.ratio)[0];
+    perRun !== null ? { ratio: over(spent, perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${by(r)} ${runSaid}` } : null,
+    perMonth !== null ? { ratio: over(spent, perMonth * share), title: (r: number) => `~${spent} credits ${since}, ${by(r)} ${monthSaid}` } : null,
+    volume !== null ? { ratio: over(window.length, volume * share), title: (r: number) => `${plural(window.length, "run")} for ~${spent} credits ${since}, ${by(r)} the plan's ${plural(Math.round(volume), "run")} a month` } : null,
+  ].filter((c): c is NonNullable<typeof c> => !!c && !Number.isNaN(c.ratio));
+  const worst = checks.sort((a, b) => (a.ratio === b.ratio ? 0 : b.ratio - a.ratio))[0];
   if (!worst || worst.ratio < SPEND_RATIO) return { notes };
   return { notes, item: {
     title: worst.title(worst.ratio),
     // Acknowledged spend comes back when it doubles again, not on every new run.
-    facts: `x${Math.floor(Math.log2(worst.ratio))}`,
+    facts: worst.ratio === Infinity ? `over0:${Math.floor(Math.log2(spent))}` : `x${Math.floor(Math.log2(worst.ratio))}`,
     detail: `${priced.length} of ${plural(window.length, "run")} since ${day(new Date(from).toISOString())} read for credits${window.length > priced.length ? "; the rest priced at their mean" : ""}.`,
   } };
 }

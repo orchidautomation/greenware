@@ -7,11 +7,12 @@ import { checkAll, checkClient, checkProblems, checkCachePath, schedulePeriodHou
 import { creditEstimate, planVolume } from "../src/core/credits.ts";
 import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { injectFault, clearFaults } from "../src/clay/twin-faults.ts";
+import { FUNCTION_RECORD } from "../src/core/function-records.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { acknowledge, parseDuration } from "../src/core/inbox-acks.ts";
-import { loadPlay, playDir, savePlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay, type PlayRef } from "../src/core/play.ts";
 import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
-import { addRuns, pauseTriggers, publishedPlay, republishEdited, schedule, unpublish } from "./twin-post-publish.ts";
+import { addRuns, liveSnapshot, pauseTriggers, publishedPlay, republishEdited, schedule, signSnapshot, unpublish } from "./twin-post-publish.ts";
 
 // The post-publish check behind the triage inbox (ORCHID-280), on twin fixtures. One play is published once; each
 // test starts from a copy of that factory and changes the twin the way live Clay would change.
@@ -156,6 +157,81 @@ test("spend: with no month's cost and no number of runs in the plan, gw check sa
   addRuns(t.f, wf, Array.from({ length: 3 }, () => ({ status: "completed" as const, credits: est.total! * 4 })));
   expect(notes()).toEqual([said]);
   expect(listInbox(t.f).find((x) => x.kind === "spend")!.title).toContain("what Gate B said: about 14 to 16 credits a run");
+});
+
+/** The same workflow, live for a play that no whole test run was ever measured for. `cost`: its plan's section; `clay`: Clay's estimate of a run. */
+function unmeasured(cost: string, clay?: number) {
+  const { publishedSnapshotId } = JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")) as { publishedSnapshotId: string };
+  const functions = readFileSync(join(playDir(t.f, ref), FUNCTION_RECORD), "utf8");
+  rmSync(playDir(t.f, ref), { recursive: true });
+  const play = createPlay(t.f, "acme", "lookalikes of closed-won", { id: "unmeasured" });
+  savePlay(t.f, { ...play, status: "done" });
+  writeFileSync(join(playDir(t.f, play), "published.json"), JSON.stringify({ workflowId: wf, publishedSnapshotId, publishedAt }));
+  writeFileSync(join(playDir(t.f, play), "plan.md"), `# Plan\n\n## Cost estimate\n\n${cost}\n\n## Steps\n`);
+  writeFileSync(join(playDir(t.f, play), FUNCTION_RECORD), functions);
+  liveSnapshot(t.f, play, wf, publishedSnapshotId);
+  if (clay !== undefined) signSnapshot(t.f, play, (s) => void (s.estimatedCredits = { data: clay, action: 0, hasFanOut: false }));
+  const ran = (n: number, credits: number) => addRuns(t.f, wf, Array.from({ length: n }, () => ({ status: "completed" as const, credits })));
+  const check = () => {
+    const [p] = checkClient(t.f, "acme").plays;
+    expect([p!.play, p!.error]).toEqual(["acme/unmeasured", undefined]);
+    return { notes: p!.notes ?? [], spend: p!.items.filter((x) => x.kind === "spend").map((x) => x.title) };
+  };
+  return { play, ran, check };
+}
+const NO_FIGURE = "what it spends in a month can't be compared: there is no figure of what a month costs, and the plan doesn't say how many runs a month it counts on";
+
+test("spend: a play no run was measured for, with no figure in its plan, gets the note once it has run, and not before", () => {
+  const { play, ran, check } = unmeasured("Not known yet.");
+  expect(creditEstimate(t.f, play)).toBeNull();
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(300, 14);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: [] });
+});
+
+test("spend: with only Clay's estimate of a run, the note stands beside the warning about expensive runs too", () => {
+  const { play, ran, check } = unmeasured("Not known yet.", 14);
+  expect(creditEstimate(t.f, play)).toMatchObject({ source: "draft", total: 14 });
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(10, 14);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: [] });
+  ran(290, 100);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: ["300 runs cost ~29140 credits, 6.9× the ~14/run estimate"] });
+});
+
+test("spend: a plan that says 0 credits a month is held against, and any spending is over it", () => {
+  const { ran, check } = unmeasured("Estimate: 14 credits/run; 0 credits/month", 14);
+  const since = `since ${publishedAt.slice(0, 10)}`;
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(1, 0);
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(299, 14);
+  expect(check()).toEqual({ notes: [], spend: [`~4186 credits ${since}, over the ~0/month estimate`] });
+  // Hidden by a person, it comes back when the spending has doubled, not on every new run.
+  acknowledge(t.f, listInbox(t.f).find((x) => x.kind === "spend")!, "known");
+  ran(10, 14);
+  check();
+  expect(kinds()).not.toContain("spend");
+  ran(300, 14);
+  check();
+  expect(kinds()).toContain("spend");
+});
+
+test("spend: a run that was said to cost 0 is held against too", () => {
+  const { ran, check } = unmeasured("Estimate: 0 credits/run; 0 credits/month");
+  ran(2, 0);
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(2, 50);
+  expect(check()).toEqual({ notes: [], spend: ["4 runs cost ~100 credits, over the ~0/run estimate"] });
+});
+
+test("spend: Gate B knew no month, and a plan of 0 credits a month counts on 0 runs", () => {
+  const plan = join(playDir(t.f, ref), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^## Cost estimate[\s\S]*?(?=^## )/m, "## Cost estimate\n\nEstimate: 14 credits/run; 0 credits/month\n\n"));
+  expect(planVolume(t.f, ref)).toBe(0);
+  addRuns(t.f, wf, Array.from({ length: 5 }, () => ({ status: "completed" as const, credits: 14 })));
+  expect(checkClient(t.f, "acme").plays[0]!.notes).toBeUndefined();
+  expect(listInbox(t.f).find((x) => x.kind === "spend")!.title).toBe(`5 runs for ~70 credits since ${publishedAt.slice(0, 10)}, over the plan's 0 runs a month`);
 });
 
 test("spend: runs on estimate within the month's volume raise nothing", () => {
