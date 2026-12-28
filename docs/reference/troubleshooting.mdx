@@ -2473,7 +2473,7 @@ If the play stops there again, the copy can't be used. It may be damaged too, th
 - **A link to a file that isn't there:** put that file back, or put a backup of the ledger in place of the link. `gw` never writes a new ledger through such a link.
 - **A folder in its place:** take the folder out of there, then put a backup of the ledger there. A backup copied into the folder isn't read.
 
-A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). At a gate, a `questions.json` that can't be read counts as damage too, because the review shows the answers Clarify assumed. While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
 
 ### The ledger has lost records of a play
 

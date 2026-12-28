@@ -11,12 +11,13 @@ import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
-import { listInbox } from "../src/core/inbox.ts";
+import { listInbox, playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { nowLines } from "../src/tui/now.ts";
+import { soundStep } from "../src/cli/views.ts";
 import { approveShown, decideShown, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
@@ -126,5 +127,27 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
         expect(existsSync(file(f, "published.json"))).toBe(true);
       });
     }
+  });
+}
+
+for (const [what, by] of [["edited", (t: string) => t.replace(/"appliedAt": *"20/, '"appliedAt": "19')], ["cut short", (t: string) => t.slice(0, 40)]] as const) {
+  // Only that file says which signals a person made, so planning again ends at a Gate A that refuses it too: no command is offered for it.
+  test(`setup.json ${what} at Gate B: the yes is refused, every view says to put the file back, and then it is taken`, async () => {
+    const f = copy(base.workflow);
+    const before = readFileSync(file(f, "setup.json"), "utf8");
+    change("setup.json", by)(f);
+    expect(readFileSync(file(f, "setup.json"), "utf8")).not.toBe(before);
+    expect(() => approveB(f, "workflow")).toThrow(/^Gate B: nothing was approved, because acme\/p is damaged .*Nothing is approved or created until that is settled.*next: gw doctor$/s);
+    expect(loadApproval(f, ref, "B")).toBeNull();
+    expect(soundStep(f, loadPlay(f, ref))).toMatchObject({ action: "repair", command: "gw doctor", needsHuman: true });
+    expect(inFlightReplans(f, listPlays(f))).toMatchObject([{ ref: "acme/p", damaged: true, command: "gw doctor", checks: [expect.stringContaining("Nothing is approved or created until that is settled")] }]);
+    expect(playDamage(f, loadPlay(f, ref))?.file).toBe("plays/acme/p/setup.json");
+    const doctor = Bun.spawnSync(["bun", MAIN, "doctor"], { env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1", COLUMNS: "400" } });
+    expect(doctor.stdout.toString().replace(/\s+/g, " ")).toContain("restore plays/acme/p/setup.json from git");
+
+    writeFileSync(file(f, "setup.json"), before);
+    expect(nextStep(f, loadPlay(f, ref)).action).toBe("approve_gate");
+    approveB(f, "workflow");
+    expect((await go(f, "workflow")).status).toBe("done");
   });
 }
