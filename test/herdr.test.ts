@@ -18,7 +18,7 @@ import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { herdrHint, HerdrRunner, interactiveClaudeArgs, PaneToolReporter, paneToolUses, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { logEventLine } from "../src/cli/views.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { builtPlay, type TempFactory, tempFactory } from "./helpers.ts";
 import { stageSettingsFiles, until } from "./run-helpers.ts";
 
 // Every Herdr call is a real subprocess (the fake herdr); bun's 5 s default is too tight when the machine is busy.
@@ -408,7 +408,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
 
   test("the engine tells it about questions, gates, failures and the finish, and nothing while a stage runs", () => {
     t = tempFactory();
-    const p = createPlay(t.f, "acme", "lookalikes");
+    const p = builtPlay(t.f, createPlay(t.f, "acme", "lookalikes"));
     const ref = `acme/${p.id}`;
     const q = maestroMessage(t.f, { ...p, stage: "clarify", status: "waiting_human" }, 2)!;
     expect(q.text).toContain(`gw questions ${ref}`);

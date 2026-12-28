@@ -24,7 +24,7 @@ Steps after it take the address from the judging step's `$.email`, never from th
 # Copy it unchanged. Set only the next three lines. A field is written as its id, then its display name.
 EMAIL_FIELD = ["email", "Email"]
 OPT_OUT_FIELDS = [["audf_opt_out", "Email Opt-Out"]]  # every opt-out field on people
-EMAIL_FOUND = False  # True only when an earlier step found this email, so no record may hold it yet
+EMAIL_FOUND = False  # True only when an earlier step found this email, so no record may hold it yet. When the record has an email of its own, check that one too, before the search.
 
 
 def handler(context):

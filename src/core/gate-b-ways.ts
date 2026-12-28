@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
+import { readFile } from "./fsutil.ts";
 import { gateBCoverage, gateBStandards, needsReason } from "./gates.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { gateBNeeds, type OwedTodo, owedTodos } from "./owed.ts";
@@ -83,7 +84,7 @@ export function gateBWays(f: Factory, play: PlayState): GateBWays {
 export function exportCommands(f: Factory, play: PlayState): string[] {
   let names: string[];
   try {
-    names = BuildRecord.parse(JSON.parse(readFileSync(join(playDir(f, play), "build.json"), "utf8"))).nodes.map((n) => n.name).filter((n) => n.startsWith(RESULT_NODE));
+    names = BuildRecord.parse(JSON.parse(readFile(join(playDir(f, play), "build.json")))).nodes.map((n) => n.name).filter((n) => n.startsWith(RESULT_NODE));
   } catch {
     return [];
   }

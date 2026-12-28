@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
-import { badFileError, FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
+import { badFileError, FactoryError, nowIso, readFile, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
 import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
@@ -153,7 +153,7 @@ export function workflowScope(f: Factory, client: ClientConfig, play?: PlayRef) 
     if (!existsSync(path)) return undefined;
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(path, "utf8"));
+      raw = JSON.parse(readFile(path));
     } catch {
       return undefined;
     }

@@ -31,9 +31,9 @@ Search this page for a few words of the message, or start from the exit code or 
 | Plan | [no trigger can hold test data](#plan-fails-no-trigger-can-hold-a-test-dataset), [the run mode never goes live](#plan-fails-golivemd-line--sets-the-run-mode-to), [a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of), [an audience needs a key](#plan-fails-an-audience-needs-a-key-or-a-justification), [a missing capability](#plan-fails-needs-capability--at-node), [an unknown path node](#plan-fails-with-names-pathnode--which-no-row-of-planmds-graph-table-names) |
 | Gate A | [decisions only you can make](#gate-a-has-decisions-only-you-can-make), [not a plain yes](#nothing-was-approved--isnt-a-plain-yes), [changed since you reviewed it](#gate-a-changed-since-you-reviewed-it), [needs gold data](#gate-a-needs-gold-data), [replan needed](#a-play-at-a-gate-says-replan-needed), [you already have a signal](#gate-a-is-refused-you-already-have-a-signal-in-clay-for) |
 | Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
-| Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1) |
-| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost limit](#gate-b-warns-over-a-cost-limit-a-person-set) |
-| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
+| Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1), [`build.json` is missing](#buildjson-is-missing-and-only-build-writes-it) |
+| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [the review changed](#gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown), [the audit changed or asks for changes](#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost limit](#gate-b-warns-over-a-cost-limit-a-person-set) |
+| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [a reviewed file changed after Gate B](#gate-bs-approval-no-longer-counts), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
 | Waiting or cut off | [waiting until a time](#a-play-says-waiting-until-and-a-time), [stopped waiting](#stopped-waiting), [cut off twice](#was-cut-off-2-times-without-finishing), [cut off more than 24 hours ago](#is-more-than-24-hours-ago-so-it-isnt-started-again-by-itself), [a Clay call without an answer](#may-or-may-not-have-reached-clay) |
 | Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
 | Files and notices | [damaged](#a-play-or-a-client-is-damaged), [the signing secret is missing](#the-factorys-signing-secret-greenwaresecret-is-missing), [git would commit client data](#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins), [a notice didn't arrive](#the-notice-about--did-not-reach-slack-or-the-desktop) |
@@ -1705,6 +1705,62 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
 
+### Gate B: nothing was approved, because it changed since the review last shown
+
+Something else the review covers changed after somebody last opened it: a file, the client's standards or a decision. The refusal names each file, prints the review as it is now and gives the command that approves that one:
+
+```txt
+Gate B: nothing was approved, because it changed since the review last shown:
+- verification.md changed
+The review now:
+…
+If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 57d674e0…
+```
+
+Read it, and run that command if you want it live.
+
+### Gate B: nothing was approved, because the audit changed, or asks for changes nobody ruled on
+
+When Audit passes, Greenware records `audit.json`, `audit.md` and `build.json` in the play's signed state. Gate B is approved only on those files as they were then, with the rest of the review (`verification.json`, `verification.md` and `snapshot.json`) there to read, and only when a person has ruled on everything `audit.json` asks for:
+
+```txt
+Gate B: nothing was approved, because audit.json changed after Audit passed, so nobody checked what it says now. To have the draft verified and audited again: gw reject acme/lookalikes-01 --gate B --to verify --comment "verify and audit this draft again: the audit on file no longer counts"
+```
+
+- **`… changed after Audit passed`** names each file. Find out what wrote to it. You can put the file back exactly as it was (from git, if your factory is in git) and approve again.
+- **`… is missing`** or **`… can't be read`**: the file is gone, or something else stands in its place, such as a folder, a named pipe or text that isn't valid. Verify and Audit write their own files again. Only Build writes `build.json` and `snapshot.json`, so for those the command goes back to Build, which writes them again for the draft as it is:
+
+  ```txt
+  Gate B: nothing was approved, because build.json is missing. To have Build write build.json again, and the draft verified and audited again: gw reject acme/lookalikes-01 --gate B --to build --comment "write build.json again for the draft as it is, change nothing in the draft, and run the tests again"
+  ```
+
+- **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
+
+Run the command as it is printed. Verify and Audit run again on the same draft (after Build, when the command says `--to build`), the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
+
+`audit.json changed after Audit ran, so a ruling now could be on something Audit never said` is `gw accept` refusing for the same reason. Nothing was recorded. `gw retry <client>/<play>` runs Audit again, and `gw show` names that command instead of `gw accept`.
+
+### "build.json is missing, and only Build writes it"
+
+Verify and Audit work from `build.json`, and neither writes it. When it is gone, or can't be read, the play stops as `blocked` before Verify or Audit starts, or at the end of an Audit it went missing under:
+
+```txt
+Audit: build.json is missing, and only Build writes it. To have Build write it again, and Verify and Audit run after it: gw retry acme/lookalikes-01 --from build
+```
+
+Run that command. A plain `gw retry` stops at the same place, and `gw accept` is refused with the same line. You can also put the file back exactly as it was and run `gw retry <client>/<play>`.
+
+### "… changed while Audit ran, so this audit may not be about what it says now"
+
+Audit reads `build.json`, `verification.json` and `verification.md`, and writes none of them. Greenware compares them from before and after the run. If one changed, that audit doesn't count, and Audit runs once more by itself. When the one that changed is `verification.json`, Verify runs again first (its tests are paid for again), because Gate B is approved only on a report Verify's own checks passed: the play says `Back to Verify: verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it`. If the new report is changed too, the play stops as `blocked` before anything more is paid for, and `gw retry <client>/<play>` runs Verify and Audit again.
+
+When an audit doesn't count twice in a row the play stops (`manual`): look for what still writes to the play's folder, such as an agent left open in another pane, and then `gw retry <client>/<play>`.
+
+### "… wasn't an ordinary file, so … couldn't write it"
+
+A folder, a named pipe or a link to one stood where Build, Verify or Audit writes its result, or where Greenware writes `snapshot.json` after Build. Greenware renamed it, `audit.json` to `audit.json.aside-<time>` for example, and the stage went on. Nothing was deleted: look at it, and remove it when you don't need it.
+
 ### Gate B: nothing was approved, because you haven't been shown this review yet
 
 Nobody has opened the review since the play reached Gate B, and publishing is never approved unseen. Nothing need be wrong. The refusal prints the whole review: read it, and approve with the command under it, which names that review with `--expect`. In a script, run `gw show <client>/<play>` before `gw approve`. When something changed in Clay since the play got there, the message lists it first, under "Since the play reached Gate B". When no client standards apply and you didn't pass `--ack-no-standards`, the same message asks for that too, and its command has the flag.
@@ -2237,6 +2293,10 @@ The stage finished while your words were still in its Claude's box. The agent en
 ### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
 
 You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, and its title says what may be in it: `yours, unsent paste · …`, `yours, unsent draft · …`, `yours, maybe unsent text · …` or `yours, open question · …`. Copy your text, then close the pane. Don't send it there: that Claude could still change the play's files.
+
+### "Herdr didn't say whether the Claude in the pane left open still works"
+
+As the entry below, but Herdr gave no answer when Greenware looked, so it doesn't know whether that Claude stopped. Click into the pane whose title starts with `yours`. When the text above its box still moves, it works: follow the steps below. When nothing moves for a few seconds, copy what you had typed and close the pane.
 
 ### "The Claude in the pane left open is still working, and can change this play's files"
 
@@ -4032,6 +4092,16 @@ An approved file, such as `verification.md` or `audit.md`, changed after you app
 ### "Publish: Gate B was rejected; review and approve it"
 
 No Gate B approval stands for this play, for example because you stopped it before `gw` had applied the approval. Nothing was published, and `gw retry` stops at the same place. Run the `gw reopen <client>/<play> --gate B` that `gw show` suggests: Build, Verify and Audit lead back to Gate B.
+
+### "Gate B's approval no longer counts"
+
+A file the approval covers was changed, or is gone, after you approved and before the play was published. Nothing was published, and `gw retry` stops at the same place. The message names the file and the command that gets the play on:
+
+```txt
+Gate B's approval no longer counts: audit.json changed after Audit passed, so nobody checked what it says now. To have the draft built, verified and audited again, and then approve that: gw reopen acme/lookalikes-01 --gate B --comment "the reviewed files changed after the approval: change nothing in the draft, and run the tests again"
+```
+
+Build changes nothing, Verify and Audit run again (the tests are paid for again), and you approve the new review. You can also put the file back exactly as it was and `gw retry <client>/<play>`: the approval counts again.
 
 ### "--from … would undo an approved gate"
 

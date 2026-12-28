@@ -60,7 +60,7 @@ flowchart LR
 - Defer the email waterfall until after approval.
 - Run the competitor Claygent only when the variant is on.
 - Use the client's own provider keys where it has them.
-- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any draft or send, after the step that finds the contact's email. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any draft or send, after the step that finds the contact's email. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression runs before any paid enrichment node.
