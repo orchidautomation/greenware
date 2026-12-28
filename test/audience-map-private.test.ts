@@ -257,10 +257,12 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
   test(`on a clone, opt-outs by ${what} are a gap: both gates and the page say so with the command, and nothing has a ✓`, async () => {
     const { f, clay } = await opted();
     // Past Research with a plan that leaves nobody out; one that was published; and one that is being planned again since.
+    // A second apart: gw lists plays oldest first, and two made in the same millisecond have no order of their own.
+    let made = Date.now() - 60_000;
     const bare = (id: string, stage: "gate_a" | "document" | "plan", live: boolean) => {
       const ref = createPlay(f, "acme", "write to people", { id });
       writeFileSync(join(playDir(f, ref), "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n| source | `audseg_web` |\n");
-      savePlay(f, { ...loadPlay(f, ref), deliverable: "workflow", stage });
+      savePlay(f, { ...loadPlay(f, ref), createdAt: new Date((made += 1000)).toISOString(), deliverable: "workflow", stage });
       if (live) publish(f, ref);
       return ref;
     };
