@@ -1,0 +1,24 @@
+test/natural-answers.test.ts
+  s_924fde6b1f41d1::t_b0a85dd125a166 226
+  s_924fde6b1f41d1::t_1d5e69433461be 211-225,227-228
+src/core/gates.ts
+  s_924fde6b1f41d1::t_1d5e69433461be 1397-1402,1416-1419,1424,1428,1430,1436-1441,1461
+docs/guides/running-plays.mdx
+  ai_agent 1368
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "06e69f6112ddb3e502ba3c9defc4cfb637858795",
+  "prompts": {},
+  "sessions": {
+    "s_924fde6b1f41d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d723258-50b6-4dee-bbd4-4bbd2069350c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
