@@ -1610,12 +1610,17 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
    */
   const inOwnWords = ({ text, line, said }: (typeof typed)[number]): boolean => {
     if (!said?.label) return false;
+    // "Q2: no; all as recommended" on a function's spec, whose question is 2: gw can't place Q2, and the rest would say yes to 2.
+    const unplaced = idsIn(said.label).filter((id) => !byName.has(id)).map((id) => id.replace(/^\D+/, ""));
+    const own = (d: OpenDecision) => typed.some((x) => x.said?.names.length === 1 && x.said.names[0] === d.name);
+    if (open.some((d) => unplaced.includes(d.name) && !own(d) && typed.some((x) => x.said && (!x.said.label || x.said.names.includes(d.name))))) return true;
     const answer = said.answer.trim();
     if (plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer)) return false;
     const about = open.filter((d) => said.names.includes(d.name));
     const chosen = about.length > 0 && about.every((d) => (d.recommendation && bare(answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, answer)));
-    // `skip` takes the default when gw asks at Clarify. Here it could as well be a no.
-    if (!chosen && /^(?:skip|-)[.!]?$/i.test(answer)) return true;
+    // `skip` takes the default when gw asks at Clarify. Here it could as well be a no, however it is written: "skip!!",
+    // "just skip". So could a no before words that take the default.
+    if (!chosen && classifyReply(answer) === "default" && /^-$|\bskip\b|^\W*no\b(?!\s+preference)/i.test(answer)) return true;
     const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
     // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
     const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]?\d+(?=\s*(?:$|out\b)))\b/i.test(answer);
@@ -2007,7 +2012,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
     const picks = plainYes(withAsIs.answers.get(x.name)!) ? `yes → "${pick.what}" (${which}${pick.id ? `, \`${pick.id}\`` : ""})` : `→ ${x.ruling}`;
     return `${x.question} ${picks}${pick.doubted ? " (this builds this version, whatever its text says)" : ""}`;
-  }).join("; ");
+  }).concat(sorted.confirm.filter((c) => !c.names.length).map((c) => `"${c.line}" → goes to Build as written, and answers none of the open questions`)).join("; ");
   const own = ruled.some((x) => !withAsIs.picked.has(x.name) && !asRecommended(withAsIs.answers.get(x.name) ?? ""));
   const why = toConfirm
     ? `${reps ? `${reps.reads}. ` : ""}Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
