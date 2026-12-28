@@ -1,0 +1,28 @@
+test/natural-answers.test.ts
+  s_924fde6b1f41d1::t_d3ac5c6d3448b0 256,258-259
+  s_924fde6b1f41d1::t_3d87fb93a6d0d0 239,244-255,257,260-264
+docs/guides/running-plays.mdx
+  s_924fde6b1f41d1::t_b4b0b4467a7a20 1368
+src/core/gates.ts
+  s_924fde6b1f41d1::t_5b54546412183a 1594,1605-1614,1619-1620,1623,1625-1628,1631
+  s_924fde6b1f41d1::t_3d87fb93a6d0d0 1615-1618
+  s_924fde6b1f41d1::t_5bc6c4c1bca63c 1424
+  s_924fde6b1f41d1::t_f9751ff5029d67 1621-1622,1624
+  s_924fde6b1f41d1::t_d3ac5c6d3448b0 1629-1630,1669,1722
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "87e4155d7cbc91a3819977202da02ab2191f7145",
+  "prompts": {},
+  "sessions": {
+    "s_924fde6b1f41d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d723258-50b6-4dee-bbd4-4bbd2069350c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
