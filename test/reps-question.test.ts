@@ -212,7 +212,7 @@ test.each(CHANGES)("%s after the review: every refusal that prints the next comm
   for (const given of [{ ...all, expectedArtifactHash: hash }, all]) {
     writeFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), before);
     const said = saysOf(() => approve(given));
-    for (const line of [MOVED, "Who gets the work, and whom a yes saves:", ...lines]) expect([line, said.split(line).length - 1]).toEqual([line, 1]);
+    for (const line of [MOVED, ...lines]) expect([line, said.split(line).length - 1]).toEqual([line, 1]);
     expect(printed(said)).toContain("--expect");
   }
   // The popup shows the gate as it is now, and has the same lines.
@@ -223,27 +223,21 @@ test.each(CHANGES)("%s after the review: every refusal that prints the next comm
   expect(readFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), "utf8")).not.toContain('"by":"gw"');
 });
 
-test("what a person was shown holds the reps and the field owners come from: a yes to the screen before is refused, and names stay where git doesn't look", () => {
+test("what a person was shown holds who gets whose work, and names stay where git doesn't look, also when gw was stopped in the approval", async () => {
   everyone();
-  const field = (name: string, label: string) => list(FOUND, loadReps(t.f, "acme").reps, { from: { on: "companies", field: name, label } });
-  field("sfdc_owner_id", "Salesforce Owner ID");
-  const { hash } = reviewGate(t.f, REF, "A");
-  const preview = join(dir(), ".greenware", "gate-preview", "A.json");
-  const before = readFileSync(preview, "utf8");
-  const { previews: [kept] } = JSON.parse(before);
+  reviewGate(t.f, REF, "A");
+  const { previews: [kept] } = JSON.parse(readFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), "utf8"));
   expect(Object.values(kept.repsShown)).toContain("Ana Novak, ana@acme.example, active");
-  expect(kept).toMatchObject({ reps: expect.any(String), ownerField: 'the company field sfdc_owner_id ("Salesforce Owner ID")' });
-  field("audf_owner", "Account Owner");
-  for (const given of [{ expectedArtifactHash: hash }, {}]) {
-    writeFileSync(preview, before);
-    const said = saysOf(() => approve({ ...given, comment: "all as recommended" }));
-    expect(said.split(`A record's owner comes from the company field audf_owner ("Account Owner") now, and came from the company field sfdc_owner_id ("Salesforce Owner ID") when you reviewed it.`)).toHaveLength(2);
-  }
-  expect(loadApproval(t.f, REF, "A")).toBeNull();
-  // The refusal showed it as it is now: that one counts, and what it leaves on record for git names nobody.
+  expect(kept.reps).toBeString();
+  const names = () => spawnSync("grep", ["-rlE", "(Ana|Ben|Cleo|Dev|Eli) Novak|(ana|ben|cleo|dev|eli)@acme", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout;
+  const before = play();
   approve({ comment: "all as recommended" });
-  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved" });
-  expect(spawnSync("grep", ["-rlE", "(Ana|Ben|Cleo|Dev|Eli) Novak|(ana|ben|cleo|dev|eli)@acme", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout).toBe("");
+  // Killed before it was applied, and one rep is somebody else by then: the yes no longer counts, and the record says why without a name.
+  savePlay(t.f, before);
+  confirm([5, "left, Ana Novak takes over"]);
+  await advance(t.f, REF, { maxSteps: 0 });
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", voided: { why: expect.not.stringContaining("\n") } });
+  expect(names()).toBe("");
 });
 
 test("a play that hands nothing to a rep is shown nothing of their list, so a change there asks nothing again", () => {

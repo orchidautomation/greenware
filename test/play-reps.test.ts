@@ -265,6 +265,7 @@ test("the names Clay has are confirmed at the gate by one answer, and only the o
   expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL}, not known whether they still work there (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
   // Clay says something else by the time they answer: nothing they haven't seen is confirmed.
   found([riley, sam]);
+  reviewGate(t.f, REF, "A");
   const asked = prereqs().decisions;
   found([{ ...riley, email: "someone.else@acme.example" }, sam]);
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: asked }));

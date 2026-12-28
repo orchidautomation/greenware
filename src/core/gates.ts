@@ -461,7 +461,8 @@ export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expe
   const from = preview?.ownerField !== undefined && preview.ownerField !== ownerField ? `${ownerField ? `A record's owner comes from ${ownerField} now` : "Nobody knows now which field a record's owner comes from"}${preview.ownerField ? `, and came from ${preview.ownerField} when you reviewed it` : ""}.` : undefined;
   return {
     current: now.hash, previewFound: Boolean(preview), covers, reps, ...(from ? { ownerField: from } : {}), hashSame,
-    get files() { return [...new Set([...files, ...seen().files])]; },
+    // The decisions as gw writes them out for a person follow the question about the reps, and the reason names that.
+    get files() { return [...new Set([...files, ...seen().files.filter((x) => !(reps && x === NEEDS_RULING))])]; },
     // One an earlier gw showed doesn't say all it showed, so nobody can tell.
     get same() { return hashSame && !!preview?.seen && !seen().files.length && !seen().rest.length; },
     decided: { then: preview?.decided, now: now.decided }, lists: { then: preview?.lists, now: now.lists }, moved, map, whole: !!preview?.seen,
@@ -1950,6 +1951,12 @@ function exampleOf(d: OpenDecision | undefined): string | null {
   return option ? `${d.name}: ${option.id}` : null;
 }
 
+/**
+ * A refusal's reason, for the play's history. Under it a refusal can print the whole review, with the names and addresses
+ * of the client's reps and what a saved filter holds, and git takes the history.
+ */
+export const reasonOnRecord = (message: string): string => message.split("\n")[0]!;
+
 /** A review for a refusal: the hash its command may carry, and what it has to print beside that. */
 interface ToRead {
   hash?: ReadHash;
@@ -2149,7 +2156,9 @@ function notShown(f: Factory, state: PlayState, d: GateDecision, given: Approval
   // A saved audience named without the hash: the flag says which one, and not which change to it the person read.
   const unread = d.expectedArtifactHash ? [] : asks.filter((a) => a.change && !missing.includes(a));
   const named = [...missing, ...unread];
-  const covered = d.expectedArtifactHash ? [] : coveredLines(listNow(f, state), { ...given, ...reps });
+  // One being finished has put its own reps on the list, so none there is news.
+  const list = d.recorded ? { ...listNow(f, state), reps: [] } : listNow(f, state);
+  const covered = d.expectedArtifactHash ? [] : coveredLines(list, { ...given, ...reps });
   // The list may ask nothing of them, and approving still takes a review they were shown, as it is now.
   // One a kill cut short was held against what it was given on already (refuseIfNotAsGiven).
   if (d.recorded && !named.length && !covered.length) return null;
@@ -3965,7 +3974,7 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
       setStatus(f, current, "gate", `${current.statusMessage ?? "Gate A: review the plan"} · Clay was unavailable while applying your --approve (${e.message}); it is still standing, and gw run ${refString(ref)} tries it again`);
       return false;
     }
-    if (e instanceof FactoryError) return decline(e.message);
+    if (e instanceof FactoryError) return decline(reasonOnRecord(e.message));
     throw e;
   }
   return true;

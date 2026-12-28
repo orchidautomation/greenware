@@ -12,7 +12,7 @@ import { previewCuts } from "./cuts.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { earlierPublish, personSaidGo } from "./earlier-publish.ts";
 import { nowIso } from "./fsutil.ts";
-import { approvalPath, decideGate, loadApproval, tellVoided } from "./gates.ts";
+import { approvalPath, decideGate, loadApproval, reasonOnRecord, tellVoided } from "./gates.ts";
 import { holderName, inspectRun, type RunInspection } from "./lease.ts";
 import { gateBAudienceNote } from "./live-audience.ts";
 import type { Next } from "./next.ts";
@@ -76,7 +76,7 @@ export function goesOn(f: Factory, play: PlayState): boolean {
 export function voidApproval(f: Factory, ref: PlayRef, gate: "A" | "B", why: string): void {
   const a = loadApproval(f, ref, gate);
   if (a?.decision !== "approved") return;
-  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why } });
+  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why: reasonOnRecord(why) } });
   writeSignedRecord(f, approvalPath(f, ref, gate), "approval", voided as unknown as Record<string, unknown>);
   tellVoided(f, ref, voided);
 }
@@ -203,7 +203,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     // The approval first: once refused, it is never tried again, whatever is put back.
     const why = !away || e.message.startsWith("Clay is unavailable") ? e.message : `Clay is unavailable, so what the gate showed can't be checked${e instanceof ClayUnavailableError ? `: ${e.message}` : ""}`;
     voidApproval(f, play, a.gate, why);
-    return setStatus(f, now, "gate", asksAgain(`Greenware was stopped before it applied your approval, and it no longer applies: ${why.split("\n")[0]}${wordsOf(a)}`, was));
+    return setStatus(f, now, "gate", asksAgain(`Greenware was stopped before it applied your approval, and it no longer applies: ${reasonOnRecord(why)}${wordsOf(a)}`, was));
   }
   return loadPlay(f, play);
 }

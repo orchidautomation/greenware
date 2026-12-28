@@ -633,8 +633,12 @@ test("a yes to Gate A covers the field owners come from, and one that changed si
   movedTo("audf_owner", "Account Owner");
   const other = gateReview(t.f, REF, "A")!.hash;
   expect(other).not.toBe(seen);
-  const yes = (hash: string) => () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", expectedArtifactHash: hash });
+  const yes = (hash?: string) => () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", expectedArtifactHash: hash });
   expect(yes(seen)).toThrow(`A record's owner comes from the company field audf_owner ("Account Owner") now, and came from the company field sfdc_owner_id ("Salesforce Owner ID") when you reviewed it.`);
+  // Without a hash it is about the last review shown, which said the other field.
+  movedTo("sfdc_owner_id", "Salesforce Owner ID");
+  expect(yes()).toThrow('now, and came from the company field audf_owner ("Account Owner") when you reviewed it.');
+  movedTo("audf_owner", "Account Owner");
   expect(gate("A")).toContain("The plan reads a record's owner from the company field sfdc_owner_id, and the owners on acme's rep list come from another field.");
   movedTo("sfdc_owner_id", "Salesforce Owner ID");
   expect(gateReview(t.f, REF, "A")!.hash).toBe(seen);
