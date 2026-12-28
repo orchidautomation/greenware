@@ -134,6 +134,9 @@ export const BlockedReport = z.object({
 });
 export type BlockedReport = z.infer<typeof BlockedReport>;
 
+/** Whose word it is that the draft stays as it is after a person's ruling on what Audit found: Build's, with its reason, or the person's. */
+const DraftKept = z.object({ by: z.enum(["build", "person"]), reason: z.string().optional() });
+
 /**
  * A person's ruling on a finding Verify or Audit stopped on (`gw accept`). It is keyed by the snapshot it was
  * made on, so Gate B shows it only for the draft it was about.
@@ -159,6 +162,8 @@ export const Ruling = z.object({
   state: z.enum(["sent", "fixed"]).optional(),
   /** The snapshot a later passing run confirmed the fix on. */
   fixedAt: z.string().nullable().optional(),
+  /** Build changed nothing in the draft for it, and whose word that is, so it is never shown as fixed. */
+  kept: DraftKept.optional(),
 });
 export type Ruling = z.infer<typeof Ruling>;
 
@@ -244,7 +249,7 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional(),
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop has only findings of Audit's a person ruled on, and none that Build has to fix: the draft may stay as it is. */ ruled: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional(),
     /** Set by `gw test-more`: runs of this draft since `since` still count, and these checks are proven. Each has a hash of its verdict; the words stay in verification.json, because they may name people. */
     goesOn: z.object({
       since: z.string().optional(),
@@ -735,6 +740,8 @@ export const SnapshotRecord = z.object({
   draftParts: DraftParts.optional(),
   /** What became of each change a person asked for since a draft was last published, the oldest first (kept-draft.ts). */
   keptDraft: z.array(KeptDraft).optional(),
+  /** Build changed nothing in the draft after a person's ruling on what Audit found: the snapshot they ruled on, and whose word it is. */
+  ruledUnchanged: DraftKept.extend({ snapshotId: z.string() }).optional(),
   /**
    * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
    * differences mean the draft is the approved graph. Gate B shows these beside the graph.

@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptFindings, advance } from "../src/core/engine.ts";
+import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { approvalPath } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { STAGE_DISALLOWED_TOOLS } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, rewriteOutputs, type TempFactory, tempFactory } from "./helpers.ts";
+import { editTwin } from "./twin-post-publish.ts";
 
 // ORCHID-308 (#160): `gw accept --fix` sends a Build-fixable finding back without ruling on the needs-a-human ones,
 // and a needs-a-human finding it doesn't name stays unruled until a person rules on it.
@@ -167,6 +170,101 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
     expect(play.accepted?.map((x) => x.finding)).toEqual(["F2", "F3"]);
     expect(play.unruled).toBeUndefined();
     expect(read(ref, feedback(ref, "audit-").at(-1)!)).toContain("no output schema → add one");
+  }, 120_000);
+});
+
+describe("a ruling on what Audit found that needs no change to the draft (ORCHID-744)", () => {
+  const AGENT = { area: "safety", severity: "needs_human", finding: "nobody has said that the agent only reads", fix: "a person checks the agent in Clay and records it" };
+  const BLOCKER = { area: "prompts", severity: "blocker", finding: "Claygent prompt has no output schema", fix: "add one" };
+  const REASON = "The agent is on record as read-only now, which is outside the draft.";
+
+  /** Audit raises `findings` once; from then on Build edits nothing, and writes `retestOnly` when there is a reason. */
+  async function ruled(findings: object[], reason?: string, fix: "all" | string[] = "all") {
+    t = tempFactory();
+    const ref = await toGateA();
+    const seen: string[] = [];
+    let audits = 0;
+    let sent = false;
+    const runner: Runner = {
+      name: "scripted+",
+      runStage: async (ctx: StageContext) => {
+        seen.push(ctx.stage);
+        if (ctx.stage === "build" && sent) {
+          rewriteOutputs(ctx.dir, ["build.json", "build.md"]);
+          const file = join(ctx.dir, "build.json");
+          if (reason) writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), retestOnly: reason }));
+          return { ok: true };
+        }
+        const r = await scripted.runStage(ctx);
+        if (ctx.stage === "audit") writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify(audits++ ? { verdict: "pass", findings: [] } : { verdict: "changes_requested", findings }));
+        return r;
+      },
+    };
+    expect(await advance(t.f, ref, { runner, maxSteps: 30 })).toMatchObject({ stage: "audit", status: "manual" });
+    const before = snapshotOf(t.f, ref)!.snapshotId;
+    acceptFindings(t.f, ref, { comment: "I checked the agent in Clay: it only reads", fix, by: "sam" });
+    seen.length = 0;
+    sent = true;
+    return { ref, seen, before, go: () => advance(t.f, ref, { runner, maxSteps: 30 }) };
+  }
+  const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text.trim()).join("\n");
+
+  test("Build says why the draft stays as it is, Verify and Audit run again, and Gate B names the ruling as one nothing was changed for", async () => {
+    const { ref, seen, before, go } = await ruled([AGENT], REASON);
+    const list = read(ref, feedback(ref, "audit-").at(-1)!);
+    expect(list).toContain("Audit found nothing here that Build has to fix");
+    expect(list).toContain('set "retestOnly" in build.json');
+    expect(list).toContain("I checked the agent in Clay: it only reads");
+    expect(list).not.toContain("Fix every item");
+    const play = await go();
+    expect(seen).toEqual(["build", "verify", "audit"]);
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 1 });
+    expect(snapshotOf(t.f, ref)!.snapshotId).toBe(before);
+    expect(play.fixed).toMatchObject([{ finding: "F1", state: "fixed", kept: { by: "build", reason: REASON } }]);
+    expect(play.statusMessage).toContain("1 you ruled on, and the draft wasn't changed for it");
+    expect(shown(ref)).toContain("you ruled on this, the draft wasn't changed for it, and a later Audit didn't raise it again: Audit F1: [safety] nobody has said that the agent only reads");
+    expect(shown(ref)).toContain("I checked the agent in Clay: it only reads");
+    expect(shown(ref)).toContain(`Build says so; nothing has checked it`);
+    for (const text of [play.statusMessage!, shown(ref)]) expect(text).not.toContain("fixed on a person's ruling");
+  }, 120_000);
+
+  test("a Build that gives no reason stops, and the command it prints takes the same draft through Verify and Audit", async () => {
+    const { ref, seen, go } = await ruled([AGENT]);
+    const stopped = await go();
+    expect(stopped).toMatchObject({ stage: "build", status: "manual" });
+    expect(stopped.attempts.at(-1)!.errors.join()).toContain('if the person\'s ruling on Audit\'s findings needs no change to the draft, set "retestOnly" in build.json to why');
+    expect(nextStep(t.f, stopped)).toMatchObject({ command: "gw retry acme/lookalikes-01 --from verify", needsHuman: true });
+    seen.length = 0;
+    resetForRetry(t.f, ref, "verify");
+    const play = await go();
+    expect(seen).toEqual(["verify", "audit"]);
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(play.fixed).toMatchObject([{ finding: "F1", kept: { by: "person" } }]);
+    expect(shown(ref)).toContain("You kept the draft as it is");
+  }, 120_000);
+
+  test("a list with something Build has to fix still needs a change, whatever Build or a person says", async () => {
+    const { ref, go } = await ruled([BLOCKER, AGENT], REASON);
+    expect(read(ref, feedback(ref, "audit-").at(-1)!)).toContain("Fix every item in the draft workflow");
+    const play = await go();
+    expect(play).toMatchObject({ stage: "build", status: "manual" });
+    expect(play.attempts.at(-1)!.errors).toEqual([expect.stringContaining("No Clay changes since the last rejection")]);
+    expect(play.attempts.at(-1)!.errors[0]).not.toContain("retestOnly");
+    expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01");
+    expect(() => resetForRetry(t.f, ref, "verify")).toThrow("--from must be build or an earlier stage");
+  }, 120_000);
+
+  test("a draft somebody changed in Clay since isn't the one Audit read, so it can't be kept", async () => {
+    const { ref, go } = await ruled([AGENT], REASON);
+    const wf = snapshotOf(t.f, ref)!.workflowId;
+    editTwin(t.f, (s) => { Object.assign(s.workflows[wf]!.nodes.find((n) => n.nodeType === "code" && !n.name.includes("suppress"))!, { description: "Changed by hand" }); });
+    const play = await go();
+    expect(play).toMatchObject({ stage: "build", status: "manual" });
+    expect(play.attempts.at(-1)!.errors.join()).toContain("The draft isn't the one Build last recorded, though: ");
+    expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01 --from build");
+    expect(() => resetForRetry(t.f, ref, "verify")).toThrow("The draft can't be kept as it is: it was changed in Clay after Build recorded it");
+    // The command it printed is one gw takes.
+    expect(resetForRetry(t.f, ref, "build")).toMatchObject({ stage: "build", status: "ready" });
   }, 120_000);
 });
 

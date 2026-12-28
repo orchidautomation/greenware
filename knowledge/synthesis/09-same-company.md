@@ -8,6 +8,7 @@ A company is often on two records: a second list import, a form, an old CRM acco
 - It doesn't leave out who the play is about. A renewal play is for customers, so there "is a customer" is no reason to stop. A play that sends customers to another route sends the company there when any of its records is a customer.
 - A filter on the source audience speaks only for the record that enters, and so does a suppression audience: the other record isn't in it. Neither replaces the lookup.
 - A play about people takes the website of the company they would be contacted at. For a champion who moved, that is the new employer.
+- A personal email domain (`gmail.com`) or a site many companies share (`weebly.com`) is nobody's website: two records with it are two companies. It never decides who is the same company, and never whose lead it is. The step says `shared_website`, as `07-handoffs.md` holds such a domain.
 
 ## The recipe
 
@@ -28,17 +29,23 @@ A lifecycle stage such as "Open Opportunity" doesn't prove that there is, or isn
 
 ```python
 # [GREENWARE] every record with this website
-# Copy it unchanged. Set only the lines up to COMPANY_FOUND. A field is written as its id, then its display name.
+# Copy it unchanged. Set only the lines from DOMAIN_FIELD to COMPANY_FOUND. A field is written as its id, then its display name.
 import re
 
 ABOVE_0 = "above 0"
 DOMAIN_FIELD = ["domain", "Domain"]
 CRM_ID_FIELD = ["audf_crm_id", "CRM Account ID"]  # [] when no step asks Salesforce for open deals
-# Why a company is left out, the field that says so, and the values that mean it: texts, True for a yes-or-no field, or ABOVE_0 for a count.
-LEAVE_OUT = [["customer", ["audf_lifecycle", "Lifecycle Stage"], ["Customer"]]]
-COMPANY_FOUND = False  # True only when an earlier step found this company, so no record may hold it yet
+# Why a company is left out, the field that says so, the values that mean it, and every other value it can have.
+# A yes-or-no field: [True], []. A count: ABOVE_0, []. A blank is fine, except in a count. Any value named nowhere is "cannot_tell".
+LEAVE_OUT = [["customer", ["audf_lifecycle", "Lifecycle Stage"], ["Customer"], ["Prospect", "Open Opportunity"]]]
+COMPANY_FOUND = False  # True only when the company comes from a form, a visit or an earlier step, so that no record may hold it yet
 
 NO_ACCOUNT = "000000000000000AAA"  # an ID that no account has
+# Personal email, and sites many companies share, as in 07-handoffs-graph.md: no one company's own website.
+MAIL = {"aol", "gmail", "gmx", "googlemail", "hotmail", "icloud", "live", "msn", "outlook", "proton", "protonmail", "yahoo", "yandex"}
+SITES = {"163.com", "blogspot.com", "br.com", "co.com", "de.com", "eu.com", "facebook.com", "github.io", "herokuapp.com", "instagram.com",
+         "linkedin.com", "mail.com", "me.com", "myshopify.com", "netlify.app", "notion.site", "pages.dev", "qq.com", "squarespace.com", "uk.com",
+         "us.com", "vercel.app", "web.app", "web.de", "webflow.io", "weebly.com", "wixsite.com", "wordpress.com", "x.com", "youtube.com"}
 
 
 def handler(context):
@@ -59,6 +66,9 @@ def handler(context):
 
     if "." not in site or " " in site:
         return say("no_website")
+    parts = site.split(".")
+    if site in SITES or parts[0] in MAIL and (len(parts) == 2 or len(parts) == 3 and len(parts[1]) < 4):  # yahoo.co.uk too
+        return say("shared_website")
     if not isinstance(lookup, dict) or lookup.get("success") is not True:
         return say("lookup_failed")
     result = lookup.get("result")
@@ -84,7 +94,7 @@ def handler(context):
                 unclear = True
             elif account and account not in ids:
                 ids.append(account)
-        for reason, field, means in LEAVE_OUT:
+        for reason, field, means, others in LEAVE_OUT:
             values = held(fields, field)
             if not values:
                 not_shown = True
@@ -92,6 +102,8 @@ def handler(context):
                 if means != ABOVE_0:
                     if text(value) in [text(x) for x in means]:
                         return say(reason, len(records))
+                    if value is not False and text(value) not in ["", *[text(x) for x in others]]:
+                        unclear = True  # "Yes", 1 or a list: nobody said what that means
                     continue
                 try:
                     if float(text(value)) > 0:
@@ -134,11 +146,26 @@ def handler(context):
     return say("cannot_tell" if near or len(records) >= 50 else "")
 ```
 
-**Its settings.** `LEAVE_OUT` has one entry for each fact the play leaves companies out for: ``["do_not_contact", ["audf_…", "Do Not Contact"], [True]]`` for a yes-or-no field, `["partner", ["audf_lifecycle", "Lifecycle Stage"], ["Partner"]]` for a text, `["open_deal", ["audf_…", "Open Deals"], ABOVE_0]` for a count. Take ids and display names from `gw clay audiences fields list --entity-type companies`, and the values from Research's profile. A list of domains in a file is checked by its own generated step (`gw client suppression`).
+**Its settings.** `LEAVE_OUT` has one entry for each fact the play leaves companies out for: `["do_not_contact", ["audf_…", "Do Not Contact"], [True], []]` for a yes-or-no field, `["partner", ["audf_lifecycle", "Lifecycle Stage"], ["Partner"], ["Prospect", "Customer", …]]` for a text, `["open_deal", ["audf_…", "Open Deals"], ABOVE_0, []]` for a count. The last list of a text has every other value Research's profile of the field shows: a value in neither list leaves the company out as `cannot_tell`, because nobody has said what it means. Take ids and display names from `gw clay audiences fields list --entity-type companies`, and the values from Research's profile. A list of domains in a file is checked by its own generated step (`gw client suppression`).
 
-**Its reasons.** `field_not_shown`: a record came back without the field, under its id or its name. If a run leaves out everybody for that, compare the settings with the lookup's output. `lookup_failed`, `no_records`, `no_website` or `cannot_tell`: nobody can say, so the company is left out. Show the reason in the result, so the person sees who was left out and why.
+**Its reasons.** `field_not_shown`: a record came back without the field, under its id or its name. If a run leaves out everybody for that, compare the settings with the lookup's output. `lookup_failed`, `no_records`, `no_website`, `shared_website` or `cannot_tell`: nobody can say, so the company is left out. If a run leaves out many for `cannot_tell`, look for a value that neither list of an entry has. Show the reason in the result, so the person sees who was left out and why.
 
 **What it doesn't see.** A record with no website, or with the website written another way (`www.acme.com` beside `acme.com`): the lookup matches the whole value. The Salesforce query finds accounts by a part of the website, so it covers those for open deals.
+
+## Where the company comes to you
+
+A form fill or a web visit can name a company that no record holds, and there nobody is dropped: every one of them ends on a route (`inbound-routing`, `web-intent`). Set `COMPANY_FOUND = True` and route by `clear` and `reason`:
+
+| What the steps say | What it means | Where it goes |
+|---|---|---|
+| `clear`, `records` 0 | No record has this website: a new company | On, by the play's rule for new companies |
+| `clear`, `records` 1 or more | Known, and nothing speaks against it | On, by the play's rules |
+| `customer`, `open_deal` | One of its records says so | To the owner of that record or deal, never into a sequence |
+| `do_not_contact` | One of its records says so | Recorded; nobody contacts it |
+| `shared_website`, `no_website` | The domain says nothing about the company | On as a lead without a known company: by the route for personal email, or by the play's rule for new companies. Never to the owner of a record with that domain |
+| `lookup_failed`, `field_not_shown`, `cannot_tell` | Nobody can say. It isn't "no record" | To a person, or on the record with the reason; no sequence |
+
+An empty answer is "no record" only when the lookup itself worked: one that failed says `lookup_failed`, also with `COMPANY_FOUND = True`.
 
 ## Proving it
 

@@ -1,4 +1,4 @@
-import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
+import { AUDIENCE_LOOKUP, lookupAudiences, lookupByIssue } from "./audience-lookup.ts";
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
 import { nodeFacts } from "../core/golive.ts";
@@ -6,7 +6,7 @@ import { toolTypeProblem } from "../core/step-fields.ts";
 import { actionReach, writesAudiences } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
-import { companiesOf, deals, type EntityType, type FieldTypes, RECORDS, type TwinRecord } from "./twin-records.ts";
+import { companiesOf, deals, type EntityType, type FieldTypes, RECORDS, type TwinRecord, UnmodelledScope } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
 
@@ -105,6 +105,8 @@ export interface World {
   action: (packageId: string, actionKey: string) => CatalogTool | undefined;
   /** The display name of each field on people or companies, by id. */
   fieldNames: (entity: EntityType) => ReadonlyMap<string, string>;
+  /** A saved audience by its ID, and the records its filter finds now. `members` throws UnmodelledScope when simulated Clay can't work that out. */
+  audience: (id: string) => { entity: string; members: () => ReadonlySet<number> } | undefined;
   /** A table function of the catalog, by id. */
   tableFunction: (id: string) => { name: string; outputSchema?: unknown; columns?: unknown } | undefined;
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
@@ -691,6 +693,7 @@ function tool(world: World, n: Node, c: Call): Outcome {
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
   }
   if (action.actionKey === "use-ai" && c.inputs.useCase === "decision") return { ...classify(c, done), simulated: true };
+  if (action.actionKey === AUDIENCE_LOOKUP.key) return recordedAction(world, action, action.dropped ?? (() => []), c, isObject(t.inputMappingConfig) ? t.inputMappingConfig : {});
   if (action.dropped) return recordedAction(world, action, action.dropped, c);
   return fromDirectory(action, c.inputs) ?? { ...done(simulate(resultSchema(action.outputParameters), [action.actionKey, c.inputs, c.item?.value ?? null]), didNotRun(action)), simulated: true };
 }
@@ -704,7 +707,7 @@ function fromDirectory(action: CatalogTool, inputs: Fields, notes: string[] = []
 const UNDECLARED = "Clay declares no output for this action, so this shape is the simulator's own. Read the real paths from `runs steps` of a test in the client's workspace";
 
 /** An action whose definition is recorded from Clay (twin-crm.ts says what else is recorded of it). */
-function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call): Outcome {
+function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call, mapping: Fields = {}): Outcome {
   const dropped = droppedOf(c.inputs);
   const inputs = Object.fromEntries(Object.entries(c.inputs).filter(([k]) => !dropped.includes(k)));
   const notes = dropped.length ? [`${quote(dropped)} ${dropped.length > 1 ? "are" : "is"} not an input of ${action.actionKey}, so Clay drops ${dropped.length > 1 ? "them" : "it"}${action.container ? `: bind a field as ${action.container}|<field>` : ""}`] : [];
@@ -712,7 +715,7 @@ function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: F
   // ASSUMED: Clay stops a step whose required input is empty. Passing it on could search for, or write, a blank.
   if (empty.length) return { error: `the required input${empty.length > 1 ? "s" : ""} ${quote(empty)} of ${action.actionKey} ${empty.length > 1 ? "are" : "is"} empty`, notes };
   if (action.actionKey === AUDIENCE_LOOKUP.key) {
-    const found = audienceLookup(world, action, inputs);
+    const found = audienceLookup(world, action, inputs, mapping);
     return { ...found, notes: [...(found.notes ?? []), ...notes] };
   }
   const answer = handoffAnswer(action.actionKey, inputs);
@@ -734,14 +737,36 @@ const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run
 /** A record's own ID as a field to look it up by, in Clay's schema of the action, read on 2026-12-27. It has no field `id`. */
 const OWN_ID = "__entity_id__";
 
+const WITHIN_ASSUMED = "The lookup is limited to saved audiences: here their members are who their filters find now, and in Clay they are who was there at each audience's last refresh";
+
+/** Who is in at least one of these saved audiences, or why that can't be said. ASSUMED: that Clay fails the step for an ID it doesn't have. */
+function membersOf(world: World, entity: EntityType, ids: string[]): ReadonlySet<number> | string {
+  const all = new Set<number>();
+  for (const id of ids) {
+    const audience = world.audience(id);
+    if (!audience) return `this workspace has no saved audience ${id}`;
+    if (audience.entity !== entity) return `the saved audience ${id} holds ${audience.entity}, and this lookup is for ${entity}`;
+    try {
+      for (const member of audience.members()) all.add(member);
+    } catch (e) {
+      if (e instanceof UnmodelledScope) return `simulated Clay can't tell who is in the saved audience ${id}: it does not model ${e.message}`;
+      throw e;
+    }
+  }
+  return all;
+}
+
 /** Clay's own Look up in Audiences. Its inputs and the range of its limit are recorded (recorded-handoff-actions.json, `readings`). */
-function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outcome {
+function audienceLookup(world: World, action: CatalogTool, inputs: Fields, mapping: Fields): Outcome {
   const entity: EntityType | null = inputs.entityType === "CONTACT" ? "people" : inputs.entityType === "ACCOUNT" ? "companies" : null;
   if (!entity) return { error: `${action.actionKey} takes entityType "CONTACT" or "ACCOUNT"` };
   const { min = 1, max = Infinity, defaultValue } = action.inputParameters.find((p) => p.name === "limit")!.typeSettings!;
   const limit = Number(inputs.limit ?? defaultValue);
   if (!Number.isInteger(limit) || limit < min || limit > max) return { error: `the limit of ${action.actionKey} must be a whole number from ${min} to ${max}` };
-  if (Object.keys(inputs).some((k) => k.startsWith("segmentFilters|"))) return { error: "simulated Clay doesn't model segmentFilters: what they hold is not recorded. Look records up by fields|fieldsToFilterBy and fields|<field>" };
+  const { ids, issue } = lookupAudiences(mapping);
+  if (issue) return { error: issue };
+  const within = ids.length ? membersOf(world, entity, ids) : null;
+  if (typeof within === "string") return { error: within };
   const names = world.fieldNames(entity);
   const by = lookupByIssue(inputs[AUDIENCE_LOOKUP.by], Object.keys(inputs));
   if (by) return { error: by };
@@ -749,9 +774,9 @@ function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outc
   const unknown = wanted.map(([id]) => id).filter((id) => id !== OWN_ID && !names.has(id));
   if (unknown.length) return { error: `${quote(unknown)} ${unknown.length > 1 ? "are" : "is"} not a field of ${entity} in this workspace` };
   const held = (r: { id: number; fields: Fields }, id: string) => String((id === OWN_ID ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
-  const hits = RECORDS[entity].filter((r) => wanted.every(([id, v]) => v !== "" && held(r, id) === v));
+  const hits = RECORDS[entity].filter((r) => (!within || within.has(r.id)) && wanted.every(([id, v]) => v !== "" && held(r, id) === v));
   const records = hits.slice(0, limit).map((r) => ({ fields: { id: r.id, ...Object.fromEntries([...names].map(([id, name]) => [name, r.fields[id] ?? null])) } }));
-  return { output: { success: true, result: { records }, simulatorAssumption: LOOKUP_ASSUMED }, notes: [`read from this workspace's stored ${entity}${hits.length > limit ? `; ${hits.length - limit} more matched than the limit of ${limit} lets through` : ""}`] };
+  return { output: { success: true, result: { records }, simulatorAssumption: `${LOOKUP_ASSUMED}${within ? `. ${WITHIN_ASSUMED}` : ""}` }, notes: [`read from this workspace's stored ${entity}${within ? ` that are in ${quote(ids)}` : ""}${hits.length > limit ? `; ${hits.length - limit} more matched than the limit of ${limit} lets through` : ""}`] };
 }
 
 /** Fields every Clay workspace has by its help (`audiences records write --help`), and the records here don't hold. */

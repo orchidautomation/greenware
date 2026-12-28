@@ -14,6 +14,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { suppressionCode } from "../src/core/suppression.ts";
 import { detailLines } from "../src/tui/model.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { editTwin } from "./twin-post-publish.ts";
 
 /** Someone who opted out on one record is not contacted through another with the same email (ORCHID-792). */
 setDefaultTimeout(60_000);
@@ -124,6 +125,60 @@ test("simulated Clay's lookup takes the inputs Clay's schema has: 5 records with
     [unnamed, `needs ${BY}`], [{ ...base, [BY]: lit([]) }, `needs ${BY}`], [{ ...base, [BY]: lit("country") }, `needs ${BY}`],
     [{ ...base, "fields|email": ref("{{country}}") }, "doesn't list email"], [{ ...base, [BY]: lit(["country", "email"]) }, "fields|email has no value"],
   ] as const) expect([problem(mapping), ask(mapping).error]).toEqual([expect.stringContaining(why), expect.stringContaining(why)]);
+});
+
+test("a lookup limited to saved audiences finds only records in one of them that match its fields too, and says what it can't tell", () => {
+  const IN = AUDIENCE_LOOKUP.audiences;
+  const where = (...items: [string, string][]) => JSON.stringify({ type: "GroupOp", combinationMode: "And", items: items.map(([field, value]) => ({ type: "BinOp", key: field, dataPath: [field], operator: "Equal", value })) });
+  const save = (name: string, filter: string, entity = "people") => clay("audiences", "create", "--entity-type", entity, "--name", name, "--filter", filter).id as string;
+  const people = clay("audiences", "records", "search-ids", "--entity-type", "people", "--filter", where(["country", "Germany"]), "--limit", "10000").data as (number | { recordId: number })[];
+  const [one, two, other] = people.map((x) => (typeof x === "number" ? x : x.recordId)).map((id) => clay("audiences", "records", "get", "--entity-type", "people", "--ids", String(id)).data[0] as { recordId: number; fields: Record<string, string> }).filter((r, i, all) => r.fields.email && all.findIndex((x) => x.fields.email === r.fields.email) === i);
+  const only = (r: { fields: Record<string, string> }) => save(`Only ${r.fields.email}`, where(["email", r.fields.email!]));
+  const [first, second, companies] = [only(one!), only(two!), save("Firms", where(["country", "Germany"]), "companies")];
+
+  const wf = clay("workflows", "create", "--name", "Lookups").id as string;
+  const from = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: inputs({ country: { type: "string" }, email: { type: "string" }, list: { type: "array" } }) })).workflowNodeId as string;
+  const base = { entityType: lit("CONTACT"), [BY]: lit(["country"]), "fields|country": ref("{{country}}"), limit: lit(50) };
+  const look = (mapping: object, email = "") => {
+    const id = clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Look", inputSchema: inputs({ country: pin(from, "$.country"), email: pin(from, "$.email"), list: pin(from, "$.list", "array") }), tools: [{ ...lookupTool()[0], inputMappingConfig: { ...base, ...mapping } }], incomingEdges: [{ sourceNode: from }] })).nodeId as string;
+    const valid = clay("workflows", "graph", "validate", wf).errors.filter((e: Json) => e.nodeId === id).map((e: Json) => e.message).join() as string;
+    const run = clay("workflows", "nodes", "test", wf, id, "--inputs", JSON.stringify({ country: "Germany", email, list: [first] })).runId as string;
+    const step = clay("workflows", "runs", "steps", wf, run).data[0] as Json;
+    clay("workflows", "nodes", "delete", wf, id);
+    return { valid, ids: (step.stepOutputs?.result?.records as Json[] | undefined)?.map((r) => r.fields.id as number), says: step.stepOutputs?.simulatorAssumption as string | undefined, error: step.errors?.[0] as string | undefined };
+  };
+  const byId = (ids: number[]) => ids.sort((a, b) => a - b);
+
+  // In at least one of them, and matching: the third person matches the country and is in neither.
+  const both = look({ [IN]: lit([first, second]) });
+  expect([both.valid, byId(both.ids!)]).toEqual(["", byId([one!.recordId, two!.recordId])]);
+  expect(both.ids).not.toContain(other!.recordId);
+  expect(both.says).toContain("in Clay they are who was there at each audience's last refresh");
+  const email = { [BY]: lit(["email"]), "fields|country": undefined, "fields|email": ref("{{email}}") };
+  expect(look({ ...email, [IN]: lit([first]) }, one!.fields.email).ids).toEqual([one!.recordId]);
+  expect(look({ ...email, [IN]: lit([first]) }, two!.fields.email).ids).toEqual([]);
+  // Left blank it searches every record, and says nothing of audiences.
+  const all = look({});
+  expect([all.ids!.length, all.says!.includes("last refresh")]).toEqual([50, false]);
+  for (const blank of [[], null]) expect(look({ [IN]: lit(blank) }).ids).toEqual(all.ids);
+
+  // Wrong ones are refused before a run and by one.
+  for (const [mapping, why] of [
+    [{ [IN]: lit([first, "audseg_nowhere"]) }, "this workspace has no saved audience audseg_nowhere"],
+    [{ [IN]: lit(Array.from({ length: 21 }, () => first)) }, "names 21 saved audiences in segmentFilters|segmentIds, and it takes at most 20"],
+    [{ [IN]: ref("{{list}}") }, "takes only fixed saved-audience IDs in segmentFilters|segmentIds, not a value from a step"],
+    [{ [IN]: lit(first) }, "takes a list of saved-audience IDs"],
+    [{ "segmentFilters|in": lit([first]) }, "has no input segmentFilters|in"],
+  ] as const) {
+    const { valid, error } = look(mapping);
+    expect([valid, error]).toEqual([expect.stringContaining(why), expect.stringContaining(why)]);
+  }
+  expect(look({ [IN]: lit(Array.from({ length: 20 }, () => first)) }).ids).toEqual([one!.recordId]);
+  expect(look({ [IN]: lit([companies]) }).error).toContain(`the saved audience ${companies} holds companies, and this lookup is for people`);
+  // Who is in it can't be worked out: it says so, and finds nobody and nothing.
+  editTwin(t.f, (s) => { (s as unknown as { audiences: ({ id: string; filter: unknown } | null)[] }).audiences.find((a) => a?.id === second)!.filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "created_at", dataPath: ["created_at"], operator: "Equal", value: "2026-01-01" }] }; });
+  const open = look({ [IN]: lit([first, second]) });
+  expect([open.ids, open.error]).toEqual([undefined, expect.stringContaining(`simulated Clay can't tell who is in the saved audience ${second}: it does not model`)]);
 });
 
 test("the check skips whenever it can't tell", () => {
@@ -288,7 +343,7 @@ test("a saved audience counts by whom it leaves out, and only one that a step or
   expect(gateLines(play, "B")).toHaveLength(1);
   // Used, whole, inside a query, or in a rule.
   for (const [id, change] of [
-    [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig["segmentFilters|in"] = lit(outs); }],
+    [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig[AUDIENCE_LOOKUP.audiences] = lit([outs]); }],
     [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig.query = lit(`count from people where segment = "${outs}"`); }],
     [g.gate, (n: Json) => { n.rulesConditionalConfig.rules[0].condition.items.push({ type: "BinOp", dataPath: ["segments"], operator: "NotContain", value: outs }); }],
   ] as const) {

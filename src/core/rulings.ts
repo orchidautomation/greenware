@@ -2,7 +2,7 @@ import { auditAgain } from "./audited.ts";
 import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
 import { appendEvent, savePlay } from "./play.ts";
-import type { PlayState, Ruling } from "./schemas.ts";
+import type { PlayState, Ruling, SnapshotRecord } from "./schemas.ts";
 import { HIDDEN } from "./secrets.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { reportHash } from "./verify-evidence.ts";
@@ -28,6 +28,14 @@ export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"]
   if (!sent.length) return play;
   const at = snapshotOf(f, play)?.snapshotId ?? null;
   return savePlay(f, { ...play, fixed: play.fixed!.map((x) => (sent.includes(x) ? { ...x, state: "fixed" as const, fixedAt: at } : x)) });
+}
+
+/** The rulings sent to Build, once it has run: what it changed nothing for is marked so, with whose word that is. */
+export function withKept(play: PlayState, snap: SnapshotRecord | null): Pick<PlayState, "fixed"> {
+  const same = snap?.ruledUnchanged;
+  if (!same || !play.gateFeedback?.ruled) return {};
+  const { snapshotId, ...kept } = same;
+  return { fixed: play.fixed?.map((x) => (x.stage === "audit" && x.state !== "fixed" && x.snapshotId === snapshotId ? { ...x, kept } : x)) };
 }
 
 /**
@@ -80,6 +88,8 @@ export interface CurrentRulings {
   sent: Ruling[];
   /** Confirmed fixed on the snapshot Gate B approves. */
   fixed: Ruling[];
+  /** Not raised again on the snapshot Gate B approves, and Build changed nothing for it. */
+  kept: Ruling[];
   /** Rulings made about an earlier draft, which Gate B no longer shows as applying. */
   other: number;
 }
@@ -100,7 +110,9 @@ export function currentRulings(f: Factory, play: PlayState): CurrentRulings {
   const snapshotId = readSnapshot(f, play).snap?.snapshotId ?? null;
   const accepted = (play.accepted ?? []).filter((x) => x.snapshotId === null || x.snapshotId === snapshotId);
   const sent = (play.fixed ?? []).filter((x) => x.state !== "fixed");
-  const fixed = (play.fixed ?? []).filter((x) => x.state === "fixed" && x.fixedAt === snapshotId);
-  const other = (play.accepted?.length ?? 0) - accepted.length + (play.fixed?.length ?? 0) - sent.length - fixed.length;
-  return { accepted, sent, fixed, other };
+  const confirmed = (play.fixed ?? []).filter((x) => x.state === "fixed" && x.fixedAt === snapshotId);
+  const fixed = confirmed.filter((x) => !x.kept);
+  const kept = confirmed.filter((x) => x.kept);
+  const other = (play.accepted?.length ?? 0) - accepted.length + (play.fixed?.length ?? 0) - sent.length - confirmed.length;
+  return { accepted, sent, fixed, kept, other };
 }

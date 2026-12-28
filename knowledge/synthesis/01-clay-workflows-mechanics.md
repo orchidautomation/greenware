@@ -171,7 +171,7 @@ Source: `WF/account-agents.md`.
 
 ### 2.3a Where a step gets deal facts
 
-**Look up in Audiences (`lookup-in-audiences`) never tells a step about deals.** `entityType` is only `CONTACT` (people) or `ACCOUNT` (companies), and `dataToInclude` offers only `fields`, `signals`, `related_ids` and `connectedSources` (all of them when none is selected; read from Clay's own settings of the step, CLI 1.39.0). There is no section for deals: no stage, won or lost, date, amount or owner. What `related_ids` holds isn't recorded, and neither is what a lookup limited to a saved audience (`segmentFilters|segmentIds`) returns, so neither can carry a rule about deals.
+**Look up in Audiences (`lookup-in-audiences`) never tells a step about deals.** `entityType` is only `CONTACT` (people) or `ACCOUNT` (companies), and `dataToInclude` offers only `fields`, `signals`, `related_ids` and `connectedSources` (all of them when none is selected; read from Clay's own settings of the step, CLI 1.39.0). There is no section for deals: no stage, won or lost, date, amount or owner. What `related_ids` holds isn't recorded, so it can't carry a rule about deals. Neither can a lookup limited to a saved audience (`segmentFilters|segmentIds`, §2.4): who is in it is as old as that audience's last refresh.
 
 A deal fact (an open deal, the date of the latest won deal, its stage, type or owner) comes from one of these. Take the first that fits, and name it in the plan:
 
@@ -1056,6 +1056,17 @@ Write to Audiences for the fit branch (`write-fit.json`). Field ids here are ill
 ```
 
 To read one record from Audiences instead (`find-account.json`), use `lookup-in-audiences` of the same package. A record's own ID is the field `__entity_id__`, for companies (`ACCOUNT`) and people (`CONTACT`) alike, and it has no input named `id`. Optional: `segmentFilters|segmentIds`, `signalDaysLookback` (1 to 180, default 90), `dataToInclude`, and `limit` (default 5, at most 50). One lookup takes one ID, so several records need a Repeat. It never returns deals: see §2.3a.
+
+`segmentFilters|segmentIds` limits a lookup to saved audiences. It is the one input that `segmentFilters` shows (Clay's live form, read on 2026-12-28), for `ACCOUNT` and `CONTACT` alike:
+
+```json
+"segmentFilters|segmentIds": { "type": "static", "value": ["audseg_…"] }
+```
+
+- It takes up to 20 saved-audience IDs, and only fixed ones: never a reference to a step.
+- In Clay's words: "Only return records in at least one selected segment, based on each segment's last refresh. Leave blank to search all records." The fields to look up by still have to match as well.
+- No real run of it is recorded. Simulated Clay takes an audience's members from its filter as the records are now, and fails the step for an ID it doesn't have.
+- Membership is as old as the audience's last refresh. So it is never the only check for do-not-contact, customers or open deals: a record that became one since then isn't in the audience yet, or is still in it. Check those on the records themselves (`08-opt-outs.md`, `09-same-company.md`).
 
 ```json
 { "nodeType": "tool", "name": "Look up in Audiences: account",

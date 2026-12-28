@@ -233,7 +233,7 @@ describe("moved", () => {
     /** What the page says of the step that sends, with the draft's connections as given. */
     const see = ({ base, text }: ReturnType<typeof routes>, edges: Partial<Record<"create" | "would" | "held", object>>, name = "Create the task", names: Partial<Record<string, string>> = {}) => {
       const d = draftOf(change(base, (x) => { for (const [id, to] of Object.entries(names)) x[id]!.name = to!; }));
-      const nodes = d.nodes.flatMap((n) => (["create", "would", "held"].includes(n.id) ? (n.id in edges ? [{ ...n, incomingEdges: [{ sourceNodeId: "live", ...edges[n.id as "create"] }] }] : []) : [n]));
+      const nodes = d.nodes.flatMap((n) => (["create", "would", "held"].includes(n.id) ? (n.id in edges ? [{ ...n, incomingEdges: [{ sourceNodeId: "live", ...edges[n.id as "create"] }], ...("incomingEdges" in edges[n.id as "create"]! ? edges[n.id as "create"] : {}) }] : []) : [n]));
       const g = gate(text, { ...d, nodes } as never);
       const all = g.text(g.block.sections.flatMap((s) => s.lines));
       return all.includes(`Not where you approved it: "${name}" is on another route of "Live run?"`) ? "swapped" : /can't tell whether it is on the route of "Live run\?"/.test(all) ? "can't tell" : "as planned";
@@ -262,10 +262,27 @@ describe("moved", () => {
       expect(see(p, { would: DEFAULT, create: rule("go") })).toBe("as planned");
       expect(see(p, { would: DEFAULT, create: rule("live") }, "Create the task", { would: "Log it only" })).toBe("as planned");
       expect(see(p, { would: rule("live"), create: DEFAULT }, "Create the task", { would: "Log it only" })).toBe("swapped");
-      // The plan's own names for the routes hold, whichever of them is built as the default.
+      // The plan's own names for the routes hold, also when a step that sends nothing is on the default.
       const named = routes("inputs: `$.run_mode`", "live → Create the task, held → Would create the task");
-      expect(see(named, { create: DEFAULT, would: rule("held") })).toBe("as planned");
       expect(see(named, { create: rule("live"), would: DEFAULT })).toBe("as planned");
+      expect(see(named, { create: rule("r1"), would: rule("held") })).toBe("as planned");
+      expect(see(named, { create: {}, would: rule("held") })).toBe("can't tell");
+    });
+    test("a step that sends is never as planned on a default route the plan didn't put it on: that takes everyone the condition got no answer for", () => {
+      const both = (id: string) => [{ sourceNodeId: "live", ...rule(id) }, { sourceNodeId: "live", ...DEFAULT }];
+      const cell = (text: string) => routes("inputs: `$.run_mode`", text);
+      const yesNo = cell("yes → Create the task, no → Would create the task"), fact = cell("clear → Create the task, customer → Would create the task");
+      const three = cell("clear → Create the task, customer → Would create the task, partner → Hold the lead");
+      expect([
+        see(yesNo, { create: DEFAULT, would: rule("no") }),
+        see(yesNo, { create: { incomingEdges: both("yes") }, would: rule("no") }),
+        see(fact, { create: DEFAULT, would: rule("customer") }),
+        see(fact, { create: { incomingEdges: both("clear") }, would: rule("customer") }),
+        see(three, { create: { incomingEdges: both("clear") }, would: rule("customer"), held: rule("partner") }),
+      ]).toEqual(Array(5).fill("swapped"));
+      // The plan does put it there.
+      expect(see(cell("customer → Would create the task, default → Create the task"), { create: DEFAULT, would: rule("customer") })).toBe("as planned");
+      expect(see(fact, { create: rule("clear"), would: rule("customer") })).toBe("as planned");
     });
     test("two rules of three routes are told apart by the plan's names for them, and by nothing else", () => {
       const p = routes("`live` → Create the task; `held` → Hold the lead; default → Would create the task.");
