@@ -143,13 +143,16 @@ const PHONES: readonly RegExp[] = [
 const PHONE_AFTER_WORD = /(\b(?:phone|telephone|tel|mobile|cell|cellphone|whatsapp|fax|direct dial)(?:[ _-]?(?:number|no|#))?["'*]{0,3}[ \t]{0,3}(?:[:=]|is)?[ \t]{0,3}["']?)(\(?\d(?:[ .()-]{0,2}\d){6,14})(?![\p{L}\p{N}])/giu;
 
 /** Emails and phone numbers out of a text. */
-export function hidePeople(text: string): string {
+export const hidePeople = (text: string): string => peopleIn(text, (_, kind) => logMark(kind));
+
+/** A text with what `put` gives for each email and phone number in it. */
+export function peopleIn(text: string, put: (found: string, kind: "email" | "phone number") => string): string {
   let out = text;
-  if (/@|%40/.test(out)) out = out.replace(EMAIL, (e) => (NOT_A_PERSON.test(e) ? e : logMark("email")));
+  if (/@|%40/.test(out)) out = out.replace(EMAIL, (e) => (NOT_A_PERSON.test(e) ? e : put(e, "email")));
   if (/\d{4}|\d[ .()-]\d/.test(out)) {
-    for (const rule of PHONES) out = out.replace(rule, logMark("phone number"));
+    for (const rule of PHONES) out = out.replace(rule, (n) => put(n, "phone number"));
     out = out.replace(PHONE_AFTER_WORD, (all, word: string, number: string, at: number, text: string) =>
-      /^\d{4}-\d{1,2}-\d{1,2}/.test(number) || (/^\d{1,9}$/.test(number) && !/[:=]["'\s]*$|\bis\s+$/i.test(word)) || /^[ \t]{1,3}(?:rows?|records?|people|companies|contacts|credits|cells|leads|accounts|times)\b/i.test(text.slice(at + all.length)) ? all : `${word}${logMark("phone number")}`,
+      /^\d{4}-\d{1,2}-\d{1,2}/.test(number) || (/^\d{1,9}$/.test(number) && !/[:=]["'\s]*$|\bis\s+$/i.test(word)) || /^[ \t]{1,3}(?:rows?|records?|people|companies|contacts|credits|cells|leads|accounts|times)\b/i.test(text.slice(at + all.length)) ? all : `${word}${put(number, "phone number")}`,
     );
   }
   return out;

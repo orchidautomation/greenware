@@ -1639,9 +1639,16 @@ acme/la-01 has the whole error). Greenware couldn't read 2 test runs on this dra
 
 ##### What a failing step said
 
-An error can hold the record it failed on, such as `KeyError: 'pat@example.com'`. So no file git takes repeats one. `verification.json`, the play's status, the fix lists in `feedback/` and `deliverables/README.md` name the step, the kind of error, how many rows failed and the run. A kind is a known name such as `KeyError`, `ValueError` or `HTTP 404`; when the error has none, only the run is named. What an agent wrote of an error in `build.md`, `verification.md` or `audit.md` is taken out too (`…`).
+An error can hold the record it failed on, such as `KeyError: 'pat@example.com'`. So no file git takes repeats one. `verification.json`, the play's status, the fix lists in `feedback/` and `deliverables/README.md` name the step, the kind of error, how many rows failed and the run. A kind is a known name such as `KeyError`, `ValueError` or `HTTP 404`; when the error has none, only the run is named.
 
-The words stay on the computer that ran the test, in `plays/<client>/<play>/.greenware/errors.jsonl`, which git ignores. `gw show` prints them from there, and Build's prompt has them:
+Agents write reports too: `build.md`, `verification.md`, `audit.md`, their JSON files and `deliverables/`. As a stage ends, Greenware puts `…` in them for:
+
+- every email address and phone number, unless the approved plan, spec or contract has it;
+- an error's whole text, and each value it quotes (the `pat@example.com` above), where the report has exactly that. What the approved files, a step's name or Greenware's own texts also say stays, so "Do Not Contact" does.
+
+Nothing else is changed, and never what is compared with the plan word for word. So a person's name that an agent puts in its own words stays: the prompts tell agents not to, and Greenware can't tell a name from any other word. Read the reports before you share them.
+
+The words stay on the computer that ran the test, in `plays/<client>/<play>/.greenware/errors.jsonl`, which git ignores: a failed step's, and each item's that a Repeat left out. `gw show` prints the one the test rows stopped at, and Build's prompt has those of every run a fix list names:
 
 ```txt
 Kept on this computer, in no file git takes: "Rank" stopped in run wfr_12 with: KeyError: 'pat@example.com'

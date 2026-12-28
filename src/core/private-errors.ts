@@ -1,10 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { KINDS } from "./error-kind.ts";
 import { type Factory, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, readText, writeAtomic } from "./fsutil.ts";
 import { keyedHash } from "./integrity.ts";
 import { errorShown } from "./plan-text.ts";
+import { peopleIn } from "./private-data.ts";
 import type { StageId } from "./schemas.ts";
 import { CLAY_ID, HIDDEN, UUID } from "./secrets.ts";
 
@@ -16,8 +16,8 @@ import { CLAY_ID, HIDDEN, UUID } from "./secrets.ts";
  */
 export const ERRORS_FILE = join(".greenware", "errors.jsonl");
 
-/** One thing kept: what a step (or, without `node`, a whole run) stopped with, the words Verify said it had to stop with, or what Clay said of a draft, by `of`. */
-type Kept = { at: string; run: string; node?: string; step?: string; error: string } | { at: string; run: string; node: string; says: string } | { at: string; of: string; clay: string[] };
+/** One thing kept: what a step (or, without `node`, a whole run; with `item`, one item of a Repeat) stopped with, the words Verify said it had to stop with, or what Clay said of a draft, by `of`. */
+type Kept = { at: string; run: string; node?: string; step?: string; item?: number; error: string } | { at: string; run: string; node: string; says: string } | { at: string; of: string; clay: string[] };
 
 /** A play's folder. play.ts has the same, and imports what imports this. */
 const pathOf = (f: Factory, ref: { client: string; id: string }) => join(f.root, "plays", ref.client, ref.id, ERRORS_FILE);
@@ -44,39 +44,79 @@ function add(f: Factory, ref: { client: string; id: string }, lines: Kept[]): vo
   appendFileSync(path, `\n${lines.map((x) => `${JSON.stringify(x)}\n`).join("")}`, { mode: 0o600 });
 }
 
-/** The text of a step's `errors`, or of a run's `error`; "" when it gives none. */
-export const saidBy = (errors: unknown): string => (Array.isArray(errors) ? errors : [errors]).flatMap((e: unknown) => {
+/** Each error in a step's `errors`, or in a run's or an item's `error`. */
+const eachSaid = (errors: unknown): string[] => (Array.isArray(errors) ? errors : [errors]).flatMap((e: unknown) => {
   if (e === undefined || e === null) return [];
   const message = typeof e === "string" ? e : (e as { message?: unknown }).message;
   return [typeof message === "string" ? message : JSON.stringify(e)];
-}).join(" ");
+});
+/** The text of them all; "" when there is none. */
+export const saidBy = (errors: unknown): string => eachSaid(errors).join(" ");
 
-/** Keeps what the steps of a run stopped with, from Clay's answer to `runs get`. Every read of a run goes through here (clayx.ts). */
-export function keepRunErrors(f: Factory, ref: { client: string; id: string }, answer: unknown): void {
-  const run = answer as { runId?: unknown; status?: unknown; error?: unknown; nodes?: unknown } | null | undefined;
-  if (typeof run?.runId !== "string") return;
-  const nodes = (Array.isArray(run.nodes) ? run.nodes : []) as { nodeId?: unknown; nodeName?: unknown; status?: unknown; errors?: unknown }[];
-  const found = [
-    ...nodes.filter((n) => n?.status === "failed").map((n) => ({ ...(typeof n.nodeId === "string" ? { node: n.nodeId } : {}), ...(typeof n.nodeName === "string" ? { step: n.nodeName } : {}), said: saidBy(n.errors) })),
-    ...(run.status === "failed" ? [{ said: saidBy(run.error) }] : []),
-  ].filter((x) => x.said.trim());
+type Row = Record<string, unknown>;
+const rowsIn = (x: unknown): Row[] => (Array.isArray(x) ? x.filter((y): y is Row => Boolean(y) && typeof y === "object") : []);
+const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
+const num = (x: unknown) => (typeof x === "number" ? x : undefined);
+
+/** The errors in what `runs get` says of a run: the run's own, its steps' and, with --verbose, its Repeats' items'. */
+const inRun = (x: Row, run: string): Found[] => [
+  ...eachSaid(x.error).map((error) => ({ run, error })),
+  ...rowsIn(x.nodes).flatMap((n) => [...inStep(n, run), ...rowsIn(n.entrySteps).flatMap((e, i) => inStep({ nodeId: n.nodeId, nodeName: n.nodeName, ...e }, run, num((e.entryMetadata as Row | undefined)?.index) ?? i))]),
+];
+/** The errors of one step, or of one item of it. A step that ignores its items' errors is completed, and may list them. */
+const inStep = (n: Row, run: string, item?: number): Found[] =>
+  [n.errors, (n.mapReduce as Row | undefined)?.errorDetails, (n.mapReduceStats as Row | undefined)?.errorDetails].flatMap(eachSaid).map((error) => ({ run, ...at(n, item), error }));
+const at = (n: Row, item: number | undefined) => ({ ...(str(n.nodeId) ? { node: str(n.nodeId) } : {}), ...(str(n.nodeName) ? { step: str(n.nodeName) } : {}), ...(item === undefined ? {} : { item }) });
+type Found = Pick<Extract<Kept, { error: string }>, "run" | "node" | "step" | "item" | "error">;
+
+/** Every answer of Clay's that says why a step or an item stopped, by its command. `ids`: the ids the command names. */
+const ERRORS_IN: Record<string, (answer: Row, ids: readonly string[], node: string | undefined) => Found[]> = {
+  "workflows runs get": (x) => (str(x.runId) ? inRun(x, str(x.runId)!) : []),
+  // With --wait it answers with each run as `runs get` does.
+  "workflows test-data run": (x) => [...rowsIn(x.runs), ...rowsIn(x.data)].flatMap((y) => { const run = str(y.runId) ?? str(y.workflowRunId) ?? str((y.run as Row | undefined)?.id); return run ? inRun(y, run) : []; }),
+  "workflows runs steps": (x, [, run]) => (run ? rowsIn(x.data).flatMap((y) => inStep(y, run, y.stepType === "entry" ? num(y.mapIndex) ?? 0 : undefined)) : []),
+  "workflows runs entries": (x, [, run], node) => (run ? rowsIn(x.data).flatMap((y, i) => eachSaid(y.error).map((error) => ({ run, ...at({ nodeId: node }, num(y.index) ?? i), error }))) : []),
+};
+
+/** Keeps the errors in an answer of Clay's, whichever command read them (clayx.ts). The same one is kept once. */
+export function keepErrors(f: Factory, ref: { client: string; id: string }, command: string, answer: unknown, ids: readonly string[] = [], node?: string): void {
+  if (!Object.hasOwn(ERRORS_IN, command) || !answer || typeof answer !== "object") return;
+  const found = ERRORS_IN[command]!(answer as Row, ids, node).filter((x) => x.error.trim());
   if (!found.length) return;
-  const key = (x: { run: string; node?: string }) => JSON.stringify([x.run, x.node ?? ""]);
+  const key = (x: Found) => JSON.stringify([x.run, x.node ?? "", x.item !== undefined, x.error]);
   const have = new Set(read(f, ref).flatMap((x) => ("error" in x ? [key(x)] : [])));
-  add(f, ref, found.map(({ said, ...x }) => ({ at: nowIso(), run: run.runId as string, ...x, error: errorShown(said).slice(0, MOST) })).filter((x) => !have.has(key(x))));
+  add(f, ref, found.flatMap((x) => {
+    const kept = { ...x, error: errorShown(x.error).slice(0, MOST) };
+    if (have.has(key(kept))) return [];
+    have.add(key(kept));
+    return [{ at: nowIso(), ...kept }];
+  }));
 }
+
+const errorsIn = (f: Factory, ref: { client: string; id: string }) => read(f, ref).flatMap((x) => ("error" in x ? [x] : []));
 
 /** What a step of this run stopped with, or the run itself; null when this computer doesn't have it. */
 export function runError(f: Factory, ref: { client: string; id: string }, run: string, node?: string): string | null {
-  const all = read(f, ref).flatMap((x) => ("error" in x && x.run === run ? [x] : []));
-  return (all.find((x) => node !== undefined && x.node === node) ?? all.find((x) => x.node !== undefined) ?? all[0])?.error ?? null;
+  const all = errorsIn(f, ref).filter((x) => x.run === run);
+  const steps = all.filter((x) => x.item === undefined && x.node !== undefined);
+  const first = steps.find((x) => x.node === node) ?? all.find((x) => node !== undefined && x.node === node) ?? steps[0] ?? all[0];
+  return first ? all.filter((x) => x.node === first.node && x.item === first.item).map((x) => x.error).join(" ") : null;
 }
 
+/** How many of the items a Repeat left out are named to an agent. */
+const ITEMS_NAMED = 3;
 /** The errors of every run this text names, each with its step, for the agent that has to fix them. */
-export const errorsNamedIn = (f: Factory, ref: { client: string; id: string }, text: string): { run: string; step?: string; error: string }[] => {
-  const all = read(f, ref).flatMap((x) => ("error" in x && text.includes(x.run) ? [x] : []));
-  // The run's own error repeats its step's.
-  return all.filter((x) => x.node !== undefined || !all.some((y) => y.run === x.run && y.node !== undefined));
+export const errorsNamedIn = (f: Factory, ref: { client: string; id: string }, text: string): { run: string; step?: string; item?: number; error: string }[] => {
+  const all = errorsIn(f, ref).filter((x) => text.includes(x.run));
+  const items = new Map<string, number>();
+  return all.filter((x) => {
+    // The run's own error repeats its step's.
+    if (x.node === undefined && x.item === undefined) return !all.some((y) => y.run === x.run && y.node !== undefined);
+    if (x.item === undefined) return true;
+    const key = JSON.stringify([x.run, x.node]);
+    items.set(key, (items.get(key) ?? 0) + 1);
+    return items.get(key)! <= ITEMS_NAMED;
+  });
 };
 
 /** The words of an error Verify said a step had to stop with; undefined when this computer doesn't have them. */
@@ -144,80 +184,68 @@ const WRITES: Partial<Record<StageId, readonly string[]>> = {
   document: ["deliverables"],
 };
 const ALWAYS = ["blocked.json", "unchanged.md"];
-/** The fields of those files that hold an agent's own words. The others hold ids and names, which stay as they are. */
-const PROSE = new Set(["evidence", "fix", "finding", "reason", "why", "note", "notes", "summary", "what", "retestOnly", "blockedReason", "personAction", "error", "line"]);
+/** What of those files is compared word for word with the plan, the contract or Clay: never changed. */
+const COMPARED = new Set(["line", "statement", "id", "status", "name", "node", "nodeId", "nodeType", "from", "to", "type", "kind", "pathNode", "rowId", "rowIds", "runId", "snapshotId", "workflowId", "workflowName", "functionGroupId", "triggerIds", "claims", "verdict", "area", "severity", "prereq"]);
 
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}@._+'’-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu;
-const PARTS = /[^\p{L}\p{N}]+/u;
-const wordsOf = (text: string) => text.match(WORD) ?? [];
 const RUN_IDS = /^(?:wf|wfr|wfs|wfts|nd|tr|aar)_/;
-const PHONE = /[+(]?\d[\d\s().-]{6,}\d/g;
-const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** These texts where each stands by itself, not inside another word. */
+const standing = (texts: readonly string[], flags: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${texts.map(escaped).join("|")})(?![\\p{L}\\p{N}_])`, flags);
 
-let ordinary: Set<string> | undefined;
-/** The words of Greenware's own prompts and knowledge files: what is said of any workflow, and of nobody. */
-function ordinaryWords(): Set<string> {
-  if (ordinary) return ordinary;
-  const texts = [join(PACKAGE_ROOT, "prompts", "stages"), join(PACKAGE_ROOT, "knowledge", "synthesis")].flatMap((dir) => (existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith(".md")).map((n) => readFileSync(join(dir, n), "utf8")) : []));
-  return (ordinary = new Set(texts.flatMap(knownIn)));
-}
-const knownIn = (text: string): string[] => wordsOf(text).flatMap((w) => [w, ...w.split(PARTS)]);
-
-/** The words the play's own approved files use. The contract also holds what an earlier Verify wrote, so only what it asks counts. */
+/** What a person approved, without what an earlier Verify wrote in the contract. */
 function approvedText(dir: string): string {
   const text = (name: string) => readText(join(dir, name)) ?? "";
-  const json = (name: string): unknown => { try { return JSON.parse(text(name)); } catch { return undefined; } };
-  const asks = ((json("contract.json") as { assertions?: { statement?: unknown; pathNode?: unknown }[] } | undefined)?.assertions ?? []).map((a) => `${a?.statement ?? ""} ${a?.pathNode ?? ""}`);
-  const steps = Object.values((json("snapshot.json") as { draftNodes?: Record<string, { name?: unknown }> } | undefined)?.draftNodes ?? {}).map((n) => String(n?.name ?? ""));
-  return [text("plan.md"), text("spec.md"), text("prereqs.json"), ...asks, ...steps].join("\n");
+  const words = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.entries(x).flatMap(([k, y]) => (k === "verdictEvidence" ? [] : words(y))) : []);
+  let contract: unknown;
+  try { contract = JSON.parse(text("contract.json")); } catch { /* there is none yet */ }
+  return [text("plan.md"), text("spec.md"), ...words(contract)].join("\n");
 }
 
-/** What of these errors an agent may not repeat: each whole, and every word in it that neither the approved files nor Greenware's own texts use. */
-function privateParts(errors: readonly string[], approved: string): RegExp | null {
-  const known = new Set(knownIn(approved));
-  const common = ordinaryWords();
-  const isKnown = (w: string) => known.has(w) || common.has(w) || KINDS.has(w) || CLAY_ID.test(w) || UUID.test(w) || RUN_IDS.test(w) || w.length < 2;
-  const parts = new Set<string>();
-  for (const error of errors) {
-    const bare = error.replace(/^\s*(?:[A-Za-z_]\w*\.)*[A-Z]\w*:\s*/, "").trim();
-    for (const whole of [error.trim(), bare]) if (whole.length >= 8 && !approved.includes(whole)) parts.add(whole);
-    for (const phone of error.match(PHONE) ?? []) parts.add(phone);
-    for (const word of wordsOf(error)) {
-      if (isKnown(word)) continue;
-      parts.add(word);
-      for (const part of word.split(PARTS)) if (part.length > 2 && !isKnown(part)) parts.add(part);
-    }
-    // Two capitalized words can be a name although each is a word of its own ("Mark Rose").
-    for (const name of error.match(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)+/gu) ?? []) if (!approved.includes(name)) parts.add(name);
-  }
-  if (!parts.size) return null;
-  const longest = [...parts].sort((a, b) => b.length - a.length).map(escaped);
-  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${longest.join("|")})(?![\\p{L}\\p{N}_])`, "giu");
+/** What says nothing of anybody: the names of the draft's steps, and Greenware's own prompts and knowledge files. */
+function ownText(dir: string): string {
+  let steps: string[] = [];
+  try {
+    steps = Object.values((JSON.parse(readText(join(dir, "snapshot.json")) ?? "null") as { draftNodes?: Record<string, { name?: unknown }> } | null)?.draftNodes ?? {}).map((n) => String(n?.name ?? ""));
+  } catch { /* its own checks refuse it */ }
+  return [...steps, (greenwares ??= [join(PACKAGE_ROOT, "prompts", "stages"), join(PACKAGE_ROOT, "knowledge", "synthesis")].flatMap((at) => (existsSync(at) ? readdirSync(at).filter((n) => n.endsWith(".md")).map((n) => readFileSync(join(at, n), "utf8")) : [])).join("\n"))].join("\n");
 }
+let greenwares: string | undefined;
 
-const taken = (text: string, parts: RegExp): string => {
-  const out = text.replace(parts, HIDDEN);
-  return out === text ? text : out.replace(/…(?:[ \t"'`(),.:;@+-]*…)+/g, HIDDEN);
-};
+/** The values an error quotes, such as the 'x' in `KeyError: 'x'`. An apostrophe inside a word opens and closes none. */
+const QUOTED = [/(?<![\p{L}\p{N}])'(.+?)'(?![\p{L}\p{N}])/gu, /(?<![\p{L}\p{N}])"(.+?)"(?![\p{L}\p{N}])/gu, /`([^`\n]+)`/g, /\u201c([^\u201d\n]+)\u201d/g];
+const quotedIn = (error: string): string[] => QUOTED.flatMap((re) => [...error.matchAll(re)].map((m) => m[1]!.trim()))
+  // An id is no person's, and a number is as likely a count.
+  .filter((x) => x.length > 1 && /\p{L}|\d{7}/u.test(x) && !CLAY_ID.test(x) && !UUID.test(x) && !RUN_IDS.test(x));
+
+/** What to take out of a text an agent wrote: addresses and phone numbers, and of the kept errors each whole one and each value it quotes. */
+function hider(errors: readonly string[], approved: string, own: string): (text: string) => string {
+  const theirs = new Set<string>();
+  peopleIn(approved, (x) => (theirs.add(x.toLowerCase()), x));
+  const known = `${approved}\n${own}`;
+  const lower = known.toLowerCase();
+  const isKnown = (x: string) => lower.includes(x.toLowerCase()) && standing([x], "iu").test(known);
+  const parts = [...new Set(errors.flatMap((x) => [x.trim(), ...quotedIn(x)]))].filter((x) => x && !isKnown(x)).sort((a, b) => b.length - a.length);
+  const taken = parts.length ? standing(parts, "gu") : null;
+  // Not the mark other files get: in the contract that one stands for a value Build needs, and stops it.
+  return (text) => peopleIn(taken ? text.replace(taken, HIDDEN) : text, (x) => (theirs.has(x.toLowerCase()) ? x : HIDDEN));
+}
 
 /**
- * As a stage's agent ends, before anything reads what it wrote: takes the errors it read, and the records in them, out of
- * the files git takes. The prompts ask it to name the step, the kind and the run; this holds when it doesn't.
+ * As a stage's agent ends, before anything reads what it wrote: takes the addresses and phone numbers, and the errors it
+ * read, out of the files git takes. The prompts ask it to name the step, the kind and the run; this holds when it doesn't.
+ * A person's name in the agent's own words stays: nothing can tell it from any other word.
  */
 export function hideErrorsIn(f: Factory, ref: { client: string; id: string }, stage: StageId): void {
   const names = WRITES[stage];
   if (!names) return;
   if (stage === "verify") takeSays(f, ref);
-  const errors = [...new Set(read(f, ref).flatMap((x) => ("error" in x ? [x.error] : [])))];
-  if (!errors.length) return;
   const dir = dirname(dirname(pathOf(f, ref)));
-  const parts = privateParts(errors, approvedText(dir));
-  if (!parts) return;
+  const hide = hider([...new Set(errorsIn(f, ref).map((x) => x.error))], approvedText(dir), ownText(dir));
   const inFolder = (at: string): string[] => (existsSync(at) ? readdirSync(at, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? inFolder(join(at, e.name)) : e.isFile() && /\.(?:md|mmd)$/.test(e.name) ? [join(at, e.name)] : [])) : []);
   const files = [...names.filter((n) => n.includes(".")), ...ALWAYS].map((n) => join(dir, n)).filter((p) => existsSync(p)).concat(names.filter((n) => !n.includes(".")).flatMap((n) => inFolder(join(dir, n))));
   for (const path of files) {
     const text = readFileSync(path, "utf8");
-    const next = path.endsWith(".json") ? inJson(text, parts) : taken(text, parts);
+    const next = path.endsWith(".json") ? inJson(text, hide) : hide(text);
     if (next !== text) writeAtomic(path, next);
   }
 }
@@ -244,17 +272,17 @@ function takeSays(f: Factory, ref: { client: string; id: string }): void {
   writeAtomic(path, `${JSON.stringify({ ...report, expectedStops }, null, 2)}\n`);
 }
 
-function inJson(text: string, parts: RegExp): string {
+function inJson(text: string, hide: (text: string) => string): string {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return taken(text, parts); // it is refused as it is, and stays on disk until the next attempt
+    return hide(text); // it is refused as it is, and stays on disk until the next attempt
   }
-  const walk = (x: unknown, prose: boolean): unknown =>
-    typeof x === "string" ? (prose ? taken(x, parts) : x)
-      : Array.isArray(x) ? x.map((y) => walk(y, prose))
-        : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y, prose || PROSE.has(k))])) : x;
-  const next = walk(value, false);
+  const walk = (x: unknown): unknown =>
+    typeof x === "string" ? hide(x)
+      : Array.isArray(x) ? x.map(walk)
+        : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, COMPARED.has(k) ? y : walk(y)])) : x;
+  const next = walk(value);
   return JSON.stringify(next) === JSON.stringify(value) ? text : `${JSON.stringify(next, null, 2)}\n`;
 }

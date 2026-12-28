@@ -142,7 +142,7 @@ const ERROR_CHARS = 1_000;
  * play's private file, and this prompt is saved nowhere git looks.
  */
 function errorsForBuild(f: Factory, play: PlayState, named: string, clay: boolean): string {
-  const steps = errorsNamedIn(f, play, named).slice(-ERRORS_SHOWN).map((x) => `run ${x.run}${x.step ? `, step "${x.step}"` : ""}: ${x.error.slice(0, ERROR_CHARS)}`);
+  const steps = errorsNamedIn(f, play, named).slice(-ERRORS_SHOWN).map((x) => `run ${x.run}${x.step ? `, step "${x.step}"` : ""}${x.item === undefined ? "" : `, item ${x.item}`}: ${x.error.slice(0, ERROR_CHARS)}`);
   const said = clay ? clayWords(f, play) : [];
   const words = said.slice(0, ERRORS_SHOWN).map((x) => `Clay, of the draft: ${x.slice(0, ERROR_CHARS)}`);
   if (said.length > ERRORS_SHOWN) words.push("Clay said more of the draft: `gw clay workflows graph validate` lists what it still finds.");

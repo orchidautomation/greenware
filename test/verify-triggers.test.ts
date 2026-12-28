@@ -6,6 +6,7 @@ import { isRealOrigin } from "../src/core/coverage.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { hideErrorsIn } from "../src/core/private-errors.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { everyPage, readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -231,6 +232,9 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
     { id: "A2", status: "unverified", evidence: "x" },
     { id: "A3", status: "unverified", evidence: "x" },
   ] }));
+  // As in the engine: Verify read the runs it declares, and what it wrote loses their errors before it is judged.
+  for (const x of (expectedStops ?? []) as { runId: string }[]) clayx(["workflows", "runs", "get", x.runId, "--nodes"], { ...o, stage: "verify" });
+  hideErrorsIn(f, ref, "verify");
   const errors = (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
   /** What Gate B shows of the play, in its opening and in the review file. */
   lastGateB = () => ({ opening: confirmedLines(f, loadPlay(f, ref)), review: gateReviewLines(f, loadPlay(f, ref), "B").map((l) => ({ ...l, text: l.text.slice(2) })), short: confirmedInShort(confirmedChecks(f, ref)!) });
@@ -301,6 +305,16 @@ test("a stop the plan asks for, declared by Verify, doesn't count against the st
   // The stop alone proves nothing.
   expect(await pass([STOPS], STOPS)).toContain("A1 can't pass: the only tests of it on this draft are ones it was meant to stop in, and no test shows it working");
 }, 100_000);
+
+test("the plan's sentence stays as it is when the step raises the same words, so the declared stop holds (ORCHID-744)", async () => {
+  const sentence = "Stop the run when the account lookup failed, so nobody gets a wrong owner.";
+  const enrich = { ...GUARDED, code: GUARDED.code.replace("the account lookup failed, so nothing goes on", "Account lookup failed") };
+  let runId = "";
+  const errors = await stepPass("Enrich", enrich, "node test", (test) => { runId = test("--inputs", STOPS!); test("--inputs", WORKS!); },
+    () => ({ plan: `# Plan\n\n1. Code: \`Enrich\`. ${sentence}\n`, expectedStops: [{ runId, says: "Account lookup failed", line: sentence }] }));
+  expect(errors).toBe("");
+  expect(lastGateB().opening!.join("\n")).toContain("Verify quotes plan.md line 3: ");
+}, 60_000);
 
 const QUESTION = "Does the plan ask for this stop? Verify says so, and Greenware can't judge that itself.";
 
