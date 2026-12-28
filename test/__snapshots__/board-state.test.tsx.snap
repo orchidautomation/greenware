@@ -8,7 +8,7 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
 │                                        ││reject.                                                █│
 │▸ acme/la-01                            ││                                                       █│
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     ▀│
 │  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
 │                                        ││DOES                                                    │
 │                                        ││  You asked for: "lookalikes off last 45 days of        │
@@ -70,6 +70,10 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││    pending_ae_review, Audiences: rejected → nobody: the│
 │                                        ││    plan says these only read or save in Clay; Build    │
 │                                        ││    refuses any it can see sending.                     │
+│                                        ││  ! Opt-outs: Greenware can't tell which opt-out field  │
+│                                        ││  or list this play uses, or whether it uses one. Nor   │
+│                                        ││  has it confirmed that a second record with the same   │
+│                                        ││  email is checked.                                     │
 │                                        ││  Clay has 3 records in audseg_closedwon45d (source),   │
 │                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
 │                                        ││  seeds                                                 │
@@ -124,10 +128,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  your idea, before the plan; the goal, as spec.md      │
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

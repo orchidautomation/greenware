@@ -299,7 +299,7 @@ export function planExistingAudiences(planText: string): Array<{ id: string; rol
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
+export const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
 
 /** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
 export function planSuppressionLists(planText: string): string[] {
