@@ -56,6 +56,8 @@ All questions answered.
 acme/lookalikes-off-last-45-days-of-closed-01 is ready to run Clarify: All questions answered
 ```
 
+A question about something you gave a [standing answer](/guides/onboarding#precedent) to stays open, and `gw` says which: the play waits until you answer it.
+
 The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. Approve with `--no-run` and the run after that takes it through Build, Verify and Audit to Gate B. You decide in seconds; the machine does the hours.
 
 `gw run` with a herdr factory opens Herdr tabs instead of running stages. That's why the script sets `GW_RUNNER=headless` (overridable). The environment variable wins over `factory.yaml`, so one factory can be driven from Herdr by day and headless by night.

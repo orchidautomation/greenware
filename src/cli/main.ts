@@ -41,7 +41,8 @@ import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPl
 import { currentReading } from "../core/reading.ts";
 import { ADVISED, splitAdvice } from "../core/advice.ts";
 import { acceptAllDefaults, acceptedDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, assumedTitle, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
-import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
+import { standingAnswers, standingFor, standingLine, standingSaid, standingUnnamed } from "../core/standing-answers.ts";
+import type { FactoryConfig, PlayState, Question, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
 import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/commands.ts";
@@ -195,7 +196,9 @@ Decide
       "idk" or "ask the client" leave it open and print a line to forward;
       "same as last time" reuses this client's one earlier answer. An answer can
       be changed while Clarify waits (the old one stays in questions.json);
-      --standing: holds for every later play of the client. --not-a-secret (here
+      --defaults: every open question's default; a question about a standing
+      answer stays open. --standing: holds for every later play of the client,
+      from Gate B on. --not-a-secret (here
       and on every command that keeps your words): you read what gw took for a
       password, and it isn't one; a known key is always refused. An email
       address that may be a rep's is saved in your words only when you say yes
@@ -1876,7 +1879,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         const head = oneLine(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
         io.print("");
         io.print(wrap(head, width - 4, "").map((l, i) => (i === 0 && x.status === "open" ? yellow(l) : i === 0 ? l : `    ${l}`)).join("\n"));
-        io.print(cleanFields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
+        io.print(cleanFields([["why", x.why], ["default", x.default], ["your standing answer", standingLine(f, ref, x)], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
         for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
       markShown(f, ref, q.questions);
@@ -1885,8 +1888,12 @@ async function main(argv: string[], io: Io): Promise<number> {
         // The command that settles the visit; one question at a time is the other way (ORCHID-793).
         const [each, id] = open.length === 1 ? ["it", open[0]!.id] : ["each", "<Qn>"];
         io.print(dim(`  answer ${each} in your own words: gw answer ${r} ${id} "<your answer>"${expectFlag(f, ref, q)}`));
-        io.print(dim("  or take every default:"));
-        io.print(fittedNext({ command: `gw answer ${r} --defaults${expectFlag(f, ref, q)}` }, width));
+        // A question about a standing answer is the person's own to answer: --defaults leaves it.
+        const own = open.filter((x) => standingLine(f, ref, x)).map((x) => x.id);
+        if (own.length < open.length) {
+          io.print(dim(`  or take every default${own.length ? ` (${own.join(", ")} stays open, because of your standing answer)` : ""}:`));
+          io.print(fittedNext({ command: `gw answer ${r} --defaults${expectFlag(f, ref, q)}` }, width));
+        }
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1905,6 +1912,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       let then: string | null = null;
       /** What was saved, read back whole: a shell changes some characters before gw runs ("$50M" in double quotes). */
       let kept: Words = {};
+      /** What --defaults left to the person, and what it says of the client's standing answers. */
+      let left: Question[] = [];
+      const beside: string[] = [];
       const { askingOfAddresses } = await import("./person.ts");
       try {
         if (p.bool("defaults")) {
@@ -1912,9 +1922,18 @@ async function main(argv: string[], io: Io): Promise<number> {
           if (p.positional.length > 1) {
             throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
           }
-          recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-          acceptAllDefaults(f, ref, expect === undefined ? undefined : { print: expect, named: true }, p.typed);
-          said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
+          const asked = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
+          const now = acceptAllDefaults(f, ref, expect === undefined ? undefined : { print: expect, named: true }, p.typed);
+          const all = standingAnswers(f, ref.client);
+          left = openQuestions(now);
+          recorded = asked.filter((id) => !left.some((x) => x.id === id));
+          said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : left.length ? `No default was taken on ${name}.` : `No open questions on ${name}.`;
+          for (const x of left) {
+            beside.push(yellow(`${x.id} is left to you, because you gave a standing answer about it: ${standingFor(all, x).map(standingSaid).join("; ")}`));
+            beside.push(`  it asks: ${oneLine(x.question)}`, `  its default: ${oneLine(x.default)}`, `  gw answer ${name} ${x.id} "<your answer>"${expectFlag(f, ref, now)}   ("-" takes the default all the same)`);
+          }
+          const unnamed = recorded.length ? standingUnnamed(all, now) : [];
+          if (unnamed.length) beside.push(yellow(`No question names ${unnamed.length === 1 ? "this standing answer" : "these standing answers"}, so gw can't tell whether a default goes against ${unnamed.length === 1 ? "it" : "one"}: ${unnamed.map(standingSaid).join("; ")}`));
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
@@ -1945,8 +1964,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
-      const lines = [said, ...wordLines(kept), ...(then ? [then] : [])];
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+      const lines = [said, ...wordLines(kept), ...beside, ...(then ? [then] : [])];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...(left.length ? { left: left.map((x) => ({ id: x.id, question: x.question, default: x.default, standingAnswers: standingFor(standingAnswers(f, ref.client), x).map((a) => ({ key: a.key, answer: a.answer, play: a.play })) })) } : {}), ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "pause": {
       const { pauseCommand } = await import("./pause.ts");

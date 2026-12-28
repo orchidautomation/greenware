@@ -40,6 +40,7 @@ import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
 import { companiesGivenLine, leftOwnerLines, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, loadQuestions } from "./questions.ts";
+import { standingAnswers, standingFor, standingSaid } from "./standing-answers.ts";
 import { readinessWarning } from "./readiness.ts";
 import { currentReading } from "./reading.ts";
 import { oneLine, visible } from "./reasons.ts";
@@ -251,6 +252,8 @@ export interface GateAFacts {
   guesses: Guess[];
   /** Inferred from what Research found, not confirmed. */
   inferred: Guess[];
+  /** The client's standing answers in force, each with the questions of this play that are about it. */
+  standing?: { said: string; by: { id: string; answer: string; by: string; /** A default was taken over it. */ over?: true }[] }[];
   assumed: { id: string; question: string; answer: string; by: string; /** They took this default themselves. */ accepted?: true }[];
   changeAssumed: string | null;
   list: GateAList | { problem: string };
@@ -443,6 +446,7 @@ function answersAtA(x: GateAFacts): BlockLine[] {
     ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => said(line(a.text, a.id === "field_budget" ? "warn" : "info", 1)))] : []),
     ...(x.guesses.length ? [line(`Approving accepts ${x.guesses.length === 1 ? "this guess, which" : `these ${x.guesses.length} guesses, which`} nobody confirmed:`), ...[...x.guesses].sort((a, b) => weight(a) - weight(b)).map((y) => line(`${stop(y.need)}: ${stop(y.taken)}${y.decides.length ? ` (decides: ${y.decides.map(stop).join("; ")})` : ""}`, weight(y) === 0 ? "warn" : "info", 1))] : []),
     ...(x.assumed.length ? [line(`Approving keeps ${x.assumed.length === 1 ? "this answer" : `these ${x.assumed.length} answers`}${!x.assumed.some((y) => y.accepted) ? ", which you didn't type" : x.assumed.length > 1 ? ", defaults and the agent's own" : ""}:`), ...x.assumed.map((y) => line(`${y.id} ${/[?.!:]$/.test(y.question) ? y.question : `${y.question}:`} ${y.answer} (${y.by})`, "info", 1)), ...(x.changeAssumed ? [line(`To change one: ${x.changeAssumed}`, "dim", 1)] : [])] : []),
+    ...(x.standing?.length ? [line(`Your standing ${x.standing.length === 1 ? "answer" : "answers"} for every play of this client, and what this play made of ${x.standing.length === 1 ? "it" : "each"}:`), ...x.standing.map((s) => line(`${s.said}: ${s.by.length ? s.by.map((y) => `${y.id}: ${stop(y.answer)} (${y.by})`).join("; ") : "no question of this play names it, so check that the plan keeps to it"}`, s.by.some((y) => y.over) ? "warn" : "info", 1))] : []),
     ...taken(g.creates.signals.filter((l) => l.tone !== "dim")),
   ];
   const made = g.creates.creates.length && x.workflow ? /^\s*(\d+) field/.exec(g.creates.creates[1]?.text ?? "") : null;
@@ -1763,6 +1767,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     privateFields: fields.filter((x) => PRIVATE.test(x)),
     guesses: takenAs(requirements, "guess", asked), inferred: takenAs(requirements, "inferred", asked),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, question: x.question, answer: x.answer ?? "none", by: { agent: "the agent's answer", default: "the default" }[assumedBy(x, took)] ?? assumedBy(x, took), ...(took.has(x.id) ? { accepted: true as const } : {}) })),
+    standing: ((q) => standingAnswers(f, play.client).map((a) => ({ said: standingSaid(a), by: (q?.questions ?? []).filter((x) => standingFor([a], x).length).map((x) => ({ id: x.id, answer: x.answer ?? "not answered", by: x.answeredBy === "human" ? "your answer" : x.answeredBy === "agent" ? "the agent's answer" : "the default", ...(x.status === "assumed" ? { over: true as const } : {}) })) })))(loadQuestions(f, play)),
     changeAssumed: changeAssumed(f, play), list, decisions,
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     workbook: conversionLines(dir),

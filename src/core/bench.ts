@@ -15,7 +15,7 @@ import { readyReason } from "./ready-reason.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "./play.ts";
-import { acceptAllDefaults } from "./questions.ts";
+import { acceptAllDefaults, answerQuestion, openQuestions } from "./questions.ts";
 import { pendingBuildTodos } from "./setup.ts";
 import {
   AGENT_STAGES,
@@ -250,7 +250,7 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
     const play = loadPlay(f, ref);
     if (stop(play) || STOPPED.includes(play.status)) return { play };
     try {
-      if (play.status === "waiting_human" && play.stage === "clarify") acceptAllDefaults(f, ref);
+      if (play.status === "waiting_human" && play.stage === "clarify") for (const x of openQuestions(acceptAllDefaults(f, ref))) answerQuestion(f, ref, x.id, null); // also one a standing answer speaks of: nobody is there to ask
       else if (play.status === "gate") {
         const workflow = play.deliverable === "workflow";
         if (play.stage === "gate_a") {

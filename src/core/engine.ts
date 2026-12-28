@@ -24,6 +24,7 @@ import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove
 import { workbookProblem } from "./workbook.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { standingErrors } from "./standing-answers.ts";
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1930,6 +1931,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const completionErrors = result.ok && play.stage === "research" && !unrewritten.length ? completeAudienceResolution(...audienceResolutionInputs(ctx.dir)) : [];
   const stageErrors = (): string[] => {
     const found = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    // Which standing answers a question is about is checked against the client's own record, which a play's folder doesn't hold.
+    if (play.stage === "clarify" && !found.length) found.push(...standingErrors(f, play.client, loadQuestions(f, ref)!, lastRound(ctx.dir)));
     if (!completionErrors.length) return found;
     const uncompleted = new Set(validateAudienceResolution(...audienceResolutionInputs(ctx.dir)));
     return [...completionErrors, ...found.filter((e) => !uncompleted.has(e))];

@@ -18,6 +18,7 @@ import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { standingLine } from "../core/standing-answers.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { blockLines, gateBlock, marked } from "../core/gate-block.ts";
 import { plainText, repsChangedLines, type ReviewLine } from "../core/review.ts";
@@ -141,7 +142,8 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
   const commands: DetailLine[] = [
     // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
-    { text: `next: gw answer ${ref} --defaults${expectFlag(f, play)}`, tone: "id" },
+    // A question about a standing answer stays open whatever --defaults takes.
+    ...(open.every((x) => standingLine(f, play, x)) ? [] : [{ text: `next: gw answer ${ref} --defaults${expectFlag(f, play)}`, tone: "id" as const }]),
     { text: `or one at a time: gw questions ${ref}`, tone: "id" },
   ];
   if (besideInbox) {
@@ -175,6 +177,7 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
       // Wrapped lines hang under the text, not back at the panel's edge.
       { text: x.question, bullet: x.id },
       { text: `if you skip: ${x.default ?? "none"}`, tone: "dim", indent: 3 },
+      ...((said) => (said ? [{ text: `your standing answer: ${said}`, tone: "warn" as const, indent: 3 }] : []))(standingLine(f, play, x)),
     ]),
     { text: "" },
     { text: "Press 2 for the inbox: ⏎ answers, d accepts the default.", tone: "dim" },

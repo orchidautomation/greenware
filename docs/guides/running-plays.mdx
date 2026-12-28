@@ -166,7 +166,7 @@ The `next:` command settles every open question with the default printed under i
 ```bash
 gw answer acme/lookalikes-01 Q1 'US only, 100-2000 employees'
 gw answer acme/lookalikes-01 Q2 -                  # "-", "default" or "skip" take the default
-gw answer acme/lookalikes-01 --defaults            # every open question takes its default, not an earlier standing answer
+gw answer acme/lookalikes-01 --defaults            # every open question takes its default, but one about a standing answer stays open
 gw answer acme/lookalikes-01 Q3 'Closed Won, any amount' --standing   # holds for every later play of this client
 ```
 
@@ -197,6 +197,20 @@ In the inbox popup, `s` or `skip` leaves a question open and moves on. With `gw 
 An answer can be changed while Clarify waits for you: answer the question again, and the old answer stays in `questions.json` (and `questions.md`) as history. Answers are taken only while Clarify waits on you, or after `gw stop` and before Gate A is approved; a play that another process is running refuses them (exit 4) rather than losing them. You can stop a play, answer its questions while it's stopped (to check with the client first), and `gw retry` it: it goes back to waiting if questions are still open and runs on if every one is answered.
 
 `--standing` marks an answer in your own words as one that holds beyond this play. Gate B records it, and what Verify stood behind about the client itself (not a seed audience or another choice this play made), as client precedent (`gw client precedent <client>`); an answer you don't mark stays with the play.
+
+When a later play asks about something you gave a standing answer to, your answer stands beside the question, and `--defaults` doesn't take that question's default:
+
+```txt
+$ gw answer acme/inbound-01 --defaults
+✓ Took the defaults for Q1, Q2 on acme/inbound-01
+Q3 is left to you, because you gave a standing answer about it: "Only companies in the United States" (acme/jobchange-01)
+  it asks: Should demo requests from companies outside the United States also go to the account's owner?
+  its default: Yes, hand over every demo request whatever the country
+  gw answer acme/inbound-01 Q3 "<your answer>"   ("-" takes the default all the same)
+Still open: Q3.
+```
+
+`gw` knows which standing answer a question is about because the agent that asks marks it, or because it is the same question again. It never compares the wording. A standing answer that no question names is listed after the defaults were taken, and Gate A lists every one under `Your standing answers for every play of this client`, with what this play made of it.
 
 The reading names what the agent decided to make (a workflow, a saved segment, a function, a routine or a one-off search, and its blueprint), what starts it and where results go. Each line stays as the agent wrote it, before it asked you anything, with the answers you have given since behind it: `results:  Alert to the requester (channel to be confirmed) (Q7: A Slack direct message to me)`. The answer counts, not the words before it that call it open. A line that doesn't name its question shows no answer; `gw questions` lists them all. If it misread the idea, correct the reading while Clarify waits on you, or at Gate A:
 
