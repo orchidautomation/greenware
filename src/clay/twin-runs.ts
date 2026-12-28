@@ -6,7 +6,7 @@ import { toolTypeProblem } from "../core/step-fields.ts";
 import { actionReach, writesAudiences } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
-import { deals, type EntityType, type FieldTypes, RECORDS, type TwinRecord } from "./twin-records.ts";
+import { companiesOf, deals, type EntityType, type FieldTypes, RECORDS, type TwinRecord } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
 
@@ -610,7 +610,13 @@ function storedValue(name: string, company: Fields, dealFields: Fields[]): { val
   if (own) return { value: company[own] };
   const bare = key.replace(/^(?:deal|opportunity|opp)_/, "");
   const known = deals()[0]!.fields;
-  const field = /(?:^|_)owner(?:_id)?$/.test(key) ? "owner_id" : [key, bare, `${bare}_id`, `is_${bare}`, `opportunity_${bare}`].find((k) => Object.hasOwn(known, k));
+  const owner = /(?:^|_)owner(?:_id)?$/.test(key);
+  // Deals without an owner have none to give. Asked for the account's, it is the company's own.
+  if (owner && !Object.hasOwn(known, "owner_id")) {
+    const at = /^(?:deal|opportunity|opp)_/.test(key) ? undefined : Object.keys(company).find((k) => /_owner_id$/.test(k));
+    return { value: at ? company[at] : null };
+  }
+  const field = owner ? "owner_id" : [key, bare, `${bare}_id`, `is_${bare}`, `opportunity_${bare}`].find((k) => Object.hasOwn(known, k));
   return field ? { value: dealFields[0]?.[field] ?? null } : undefined;
 }
 
@@ -725,6 +731,9 @@ function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: F
 /** What a lookup in Audiences answers rests on Clay's published skills, not on a run anybody has seen. */
 const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run of it is recorded. Its published skills say that it returns `records`, each with `fields` by display name and an `id`, that every field given has to match, and that no match is an empty list. The rest is the simulator's own: it refuses a call that doesn't list its fields in fields|fieldsToFilterBy, a blank value finds nobody, capitals and spaces around a value don't count, every record that matches comes back up to the limit, and a blank field is there as null";
 
+/** A record's own ID as a field to look it up by, in Clay's schema of the action, read on 2026-12-27. It has no field `id`. */
+const OWN_ID = "__entity_id__";
+
 /** Clay's own Look up in Audiences. Its inputs and the range of its limit are recorded (recorded-handoff-actions.json, `readings`). */
 function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outcome {
   const entity: EntityType | null = inputs.entityType === "CONTACT" ? "people" : inputs.entityType === "ACCOUNT" ? "companies" : null;
@@ -737,9 +746,9 @@ function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outc
   const by = lookupByIssue(inputs[AUDIENCE_LOOKUP.by], Object.keys(inputs));
   if (by) return { error: by };
   const wanted = Object.entries(inputs).filter(([k]) => k.startsWith("fields|") && k !== AUDIENCE_LOOKUP.by).map(([k, v]) => [k.slice("fields|".length), String(v ?? "").trim().toLowerCase()] as const);
-  const unknown = wanted.map(([id]) => id).filter((id) => id !== "id" && !names.has(id));
+  const unknown = wanted.map(([id]) => id).filter((id) => id !== OWN_ID && !names.has(id));
   if (unknown.length) return { error: `${quote(unknown)} ${unknown.length > 1 ? "are" : "is"} not a field of ${entity} in this workspace` };
-  const held = (r: { id: number; fields: Fields }, id: string) => String((id === "id" ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
+  const held = (r: { id: number; fields: Fields }, id: string) => String((id === OWN_ID ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
   const hits = RECORDS[entity].filter((r) => wanted.every(([id, v]) => v !== "" && held(r, id) === v));
   const records = hits.slice(0, limit).map((r) => ({ fields: { id: r.id, ...Object.fromEntries([...names].map(([id, name]) => [name, r.fields[id] ?? null])) } }));
   return { output: { success: true, result: { records }, simulatorAssumption: LOOKUP_ASSUMED }, notes: [`read from this workspace's stored ${entity}${hits.length > limit ? `; ${hits.length - limit} more matched than the limit of ${limit} lets through` : ""}`] };
@@ -852,8 +861,16 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   });
 }
 
-/** What a trigger hands the first step. ASSUMED for a record row: its fields at `$` and again under `$.fields`, the two forms the mechanics reference reads. */
-export function triggerOutput(row: { inputs: Record<string, unknown>; record?: { id: number } }): Record<string, unknown> {
+/**
+ * What a trigger hands the first step. A person comes as `{ fields, accounts: [{ id }] }`, and each account's ID is Clay's own
+ * company record ID, with no owner and no domain (seen in real runs on 2026-12-27; some also gave `name`). ASSUMED: `accounts`
+ * holds all of a person's companies: every person seen had one there. ASSUMED for a company's row: its fields at `$` and again
+ * under `$.fields`, the two forms the mechanics reference reads.
+ */
+export function triggerOutput(row: { inputs: Record<string, unknown>; record?: { id: number } }, entity: EntityType = "companies"): Record<string, unknown> {
   if (!row.record || isObject(row.inputs.fields)) return { ...row.inputs };
+  const { id } = row.record;
+  const person = entity === "people" ? RECORDS.people.find((r) => r.id === id) : undefined;
+  if (entity === "people") return { fields: { id, ...row.inputs }, accounts: person ? companiesOf(person).map((c) => ({ id: c.id })) : [] };
   return { id: row.record.id, ...row.inputs, fields: { id: row.record.id, ...row.inputs } };
 }

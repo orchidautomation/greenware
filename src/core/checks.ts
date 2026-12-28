@@ -23,7 +23,7 @@ import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } fro
 import { clientDir } from "./factory.ts";
 import { planSuppressionLists } from "./validate.ts";
 import { leavesOutKept } from "./leaves-out.ts";
-import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
+import { keepGraphOut, onRepList, ownerFieldNames, repsGraphErrors, twoCompaniesCheck } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts, functionsIn, holdsWaterfall } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -329,6 +329,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
   let repsHash: string | undefined;
   let repsUnchecked: boolean | undefined;
+  let ownerFieldUnseen: string[] | undefined;
   let steps: unknown;
   /** What is wrong with the draft, all of it: a Build gets one retry, and fixes only what it is told. */
   const wrong: string[] = [];
@@ -402,6 +403,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     wrong.push(...reps.errors);
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;
+    ownerFieldUnseen = reps.ownerUnseen;
   }
   // Who gets what it sends or writes outside Clay (ORCHID-772): checked against the plan, and kept for Gate B to show.
   if (!steps) {
@@ -414,6 +416,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     graph: steps, facts, says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
+    ownerFields: play.deliverable === "workflow" ? ownerFieldNames(f, play) : [],
     ref: refString(play),
   });
   wrong.push(...sendErrors);
@@ -518,6 +521,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       ...(repsHash ? { repsHash } : {}),
       ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
+      ...(ownerFieldUnseen ? { ownerFieldUnseen } : {}),
       sends,
       draftNodes: freeze.draftNodes,
       draftParts: freeze.parts,
@@ -1344,7 +1348,7 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n${pausedLine(f, play)}- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n- What it costs once live:\n${liveCostLinesOf(f, play).map((l) => `  - ${l.text}\n`).join("")}\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n${pausedLine(f, play)}- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n- What it costs once live:\n${liveCostLinesOf(f, play).map((l) => `  - ${l.text}\n`).join("")}\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${twoCompaniesCheck(f, play)}${stillLive(approval)}`,
     );
     writeJson(join(dir, "published.json"), publication);
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");

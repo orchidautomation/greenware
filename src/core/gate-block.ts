@@ -38,7 +38,7 @@ import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan
 import { type BuiltStep, type BuiltSteps, byDeclaration, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
-import { nothingHandedOff, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { companiesGivenLine, leftOwnerLines, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, loadQuestions } from "./questions.ts";
 import { readinessWarning } from "./readiness.ts";
 import { currentReading } from "./reading.ts";
@@ -258,7 +258,7 @@ export interface GateAFacts {
   /** `find`: which value of the workflow it is, and where a person finds it. */
   owed: (OwedTodo & { find?: string })[];
   groups: {
-    lead: ReviewLine[]; suppression: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
+    lead: ReviewLine[]; suppression: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; /** Which field says who owns a record, and why that one. */ ownersFrom?: string | null; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
     /** How the play stands to the client's approved profile, and what wasn't compared. */
     profile: { text: string; warn: boolean } | null;
     answers: ReturnType<typeof answerLines>; creates: GateACreates; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
@@ -541,6 +541,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.creates.names, -2),
+        ...(g.ownersFrom ? [said(line(g.ownersFrom))] : []),
         ...taken(g.reps),
       ]),
       ...section("cost", "COST", costAtA(x.cost, plainly(costAtLive(x.goLive.changes, "not yet")), x.workflow ? x.plan?.starts ?? [] : null)),
@@ -653,6 +654,12 @@ export interface GateBFacts {
   /** The signals approved at Gate A, and where each stands. */
   signals: string[];
   trusts: string | null;
+  /** The field that says who owns a record is another one than the plan was made with: this draft may name the wrong owners. */
+  ownerMoved?: string | null;
+  /** Rep tasks that go to an owner who left, against what was planned for one (play-reps.ts). */
+  leftOwner?: string[];
+  /** What the draft and its tests show of who owns a record, and of the people with several companies. */
+  owners?: ReviewLine[];
 }
 
 const MARK = { passed: "✓", step_tested: "◇", failed: "✗", unverified: "?" } as const;
@@ -873,6 +880,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
     ...taken(x.lists ?? []),
     ...taken(x.records ?? []),
     ...taken(x.held ?? []),
+    ...taken(x.owners ?? []),
   ];
 }
 
@@ -1378,7 +1386,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...requested(x), ...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.unaudited ? [line(x.unaudited, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...requested(x), ...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.unaudited ? [line(x.unaudited, "bad")] : []), ...(x.ownerMoved ? [line(x.ownerMoved, "bad")] : []), ...(x.leftOwner ?? []).map((l) => line(l, "bad")), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1393,7 +1401,7 @@ function blockB(x: GateBFacts): GateBlock {
     ...(yes ? { yes: plainLine(yes) } : {}),
     ...(x.refusal ? { besideFirst: plainLine(`can't be approved yet: ${x.refusal.short}`) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(kept ? [kept] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
+    ...besides([...(kept ? [kept] : []), ...(x.ownerMoved ? ["who owns a record is read from another field now"] : []), ...(x.leftOwner?.length ? ["a rep task can go to an owner who left"] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
     ...(r.confirmed && earlierInShort(r.confirmed).length ? { besideWhole: earlierInShort(r.confirmed).map(plainLine) } : {}),
   };
 }
@@ -1412,6 +1420,11 @@ function whereOf(f: Factory, play: PlayState): GateAFacts["where"] {
 }
 
 const signalPrices = (f: Factory, play: PlayState, gate: "A" | "B") => creditLines(f, play, gate).filter((l) => /^signal:/.test(l));
+function ownersAtB(f: Factory, play: PlayState): ReviewLine[] {
+  const unseen = ownerUnseenLine(f, play);
+  const companies = companiesGivenLine(f, play);
+  return [...(unseen ? [{ text: unseen, tone: "warn" as const }] : []), ...(companies ? [companies] : [])];
+}
 const planOf = (dir: string) => (existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : null);
 
 /** Guesses and inferences of requirements.json. One a person is asked about is a question, and stands there. */
@@ -1704,6 +1717,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       ...capsOf(f, play), untested: untestedSteps(f, play, opened?.draft),
       got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), lists: savedListLines(f, play, "B"), undecided: undecidedAtB(f, play), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), todos: play.deliverable === "workflow" ? ackableTodos(f, play).map(({ key }) => ({ key })) : [], refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
+      ownerMoved: ownerFieldMovedLine(f, play), leftOwner: leftOwnerLines(f, play), owners: ownersAtB(f, play),
     };
   }
   const cuts = all && play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };
@@ -1746,7 +1760,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     changeAssumed: changeAssumed(f, play), list, decisions,
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     groups: {
-      lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
+      lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play, "problem" in list ? undefined : list.reps).map((text) => ({ text, tone: "warn" as const })), ownersFrom: ownersFromLine(f, play),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
       suppression: unusedSuppressionLines(f, play, "A"), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },

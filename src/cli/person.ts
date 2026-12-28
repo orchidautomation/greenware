@@ -1,6 +1,8 @@
 import { FactoryError } from "../core/factory.ts";
 import { type ApprovalFlags, ReasonShown } from "../core/gates.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
+import { AddressError } from "../core/kept-addresses.ts";
+import { inStage } from "../core/questions.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { visible } from "../core/reasons.ts";
@@ -43,6 +45,32 @@ export async function asPerson<T>(run: (agreed?: string) => T, at: Terminal = he
   } catch (e) {
     if (e instanceof PersonNeeded) throw new FactoryError("What this would start changed in Clay while you were deciding, so no action was performed. Run it again to see what is different.");
     throw e;
+  }
+}
+
+/**
+ * Runs a command that keeps a person's words. An address in them that gw doesn't save on its own judgment (AddressError)
+ * is asked about once at the terminal, and `address` then holds the lines their yes was about. Null: a no.
+ */
+export async function askingOfAddresses<T>(run: (address: readonly string[]) => T | Promise<T>, at: Terminal = here()): Promise<T | null> {
+  let said: readonly string[] = [];
+  for (;;) {
+    try {
+      return await run(said);
+    } catch (e) {
+      if (!(e instanceof AddressError) || !at.tty || inStage()) throw e;
+      for (const x of wrap(visible(e.why), termWidth())) at.print(yellow(x));
+      const asker = at.ask();
+      try {
+        if (!yesOr(await asker.question(e.question), false)) {
+          for (const x of wrap(`Nothing was saved. ${visible(e.onList)}`, termWidth())) at.print(x);
+          return null;
+        }
+      } finally {
+        asker.close();
+      }
+      said = [...said, ...e.lines];
+    }
   }
 }
 

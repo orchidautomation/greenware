@@ -200,7 +200,7 @@ test("another person isn't said to be kept, 'Hold for now.' holds, and a refresh
   expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own1"]);
   // The deals now put owner 2's people the other way round, and somebody new turns up.
   found([between([["Kim Lee", 5], ["Lou Ray", 9]]), between([["Mia Ott", 2], ["Ned Fox", 5]], 2), owner(3), owner(4)]);
-  expect((await refreshSheet(t.f, "acme", repsOnly())).changes!.map((c) => c.key)).toEqual(["reps.own4"]);
+  expect((await refreshSheet(t.f, "acme", repsOnly())).changes!.map((c) => c.key)).toEqual(["reps.unnamed"]);
 });
 
 // ------------------------------------------------------------------ what a yes saves is what it says, however often it is given

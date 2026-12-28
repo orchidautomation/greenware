@@ -32,6 +32,7 @@ OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
+Clay gave no name for 2 deal owners: the deals it holds have only the owner's ID, and it couldn't say whether one of its users is linked to those IDs. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you.
 
 For someone who left, write "left, " and who takes over.
 next: gw client reps acme --rep '005SIM000000106AAA = <name, work email, active>'
@@ -45,41 +46,209 @@ gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example,
 
 Write it in full like this and it is saved. Anything shorter or less clear is shown back as what it would mean (`Riley Novak still works there and gets the work, at riley@acme.example (owner 005SIM000000106AAA)`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
-Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. Nobody receives anything until a person has confirmed them.
+Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. A name without an email, or the other way round, is shown as `no: from Clay`: it helps you to say who it is, and is never taken as confirmed. Nobody receives anything until a person has confirmed them.
+
+#### When the deals don't say who owns them
+
+Some workspaces have no owner on their deals: they hold only Clay's own deal fields. Greenware then reads the owner from the companies, when one company field is named as the owner's ID, such as `Salesforce Owner ID`:
+
+```text
+OWNER ID            NAME  WORK EMAIL  NOW   OWNS                                                   CONFIRMED
+005SIM000000002AAA  ?     ?           held  1 company, 1 with a won deal and 1 with an open one    no
+005SIM000000001AAA  ?     ?           held  3 companies, 1 with a won deal and 0 with an open one  no
+
+acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"), read 2026-12-27. The counts are companies, not deals. 3 companies have no owner: a play holds those, with that reason.
+```
+
+- The numbers are companies. Clay counts them, so Greenware reads no company itself, and the reads are free.
+- Companies with a won or an open deal are counted for the 100 owners with the most companies. The others show only how many companies they own.
+- Clay gives at most 1,000 owners here. With more, the page says that the list isn't complete, and what the others own is held.
+- Greenware says that deals have no owner field only when all their fields are Clay's own. With other fields it says `None of the 17 fields of acme's deals in Clay is named like an owner`, and Gate A has the command that names one, in case a field holds the owner under another name.
+
+#### An owner with nearly every company
+
+A CRM often gives every new account to one default user. Greenware can't know whether that is a person, so it says how much they own and asks, on the client page and at the Gate A of a play that meets them:
+
+```text
+Is owner 005SIM000000099AAA a person? It owns 96% of the companies that have an owner: often a default owner, not a person (1,640 companies, 0 with a won deal and 0 with an open one).
+```
+
+It asks from half of the companies that have an owner on, when at least 100 have one. Until you answer, what that owner has is held, also when somebody was named for them before the companies were counted. You answer once:
+
+- **Not a person:** `gw client reps acme --rep '005SIM000000099AAA = not a person'`. Their companies stay held, and nobody asks again.
+- **Somebody works them all:** end the answer with `a person`: `005SIM000000099AAA = Riley Novak, riley@acme.example, active, a person`. A name without that saves nothing.
+
+Gate A then says how many companies are held, or go to that person.
+
+#### When only you can say which field holds the owner
+
+A deal field such as `Assigned Rep` may hold the owner, or somebody else. Greenware doesn't guess then. It names every field that could hold the owner, on deals and on companies, and recommends none:
+
+```text
+! Clay has 2 fields that could hold who owns acme's records, and only a person can say which one does: on deals audf_9 ("Assigned Rep"); on companies sfdc_owner_id ("Salesforce Owner ID"). Choose it once for this client, and every play goes by it.
+
+Choose the field once, and every play of this client goes by it. One of:
+  gw client reps acme --owner-from "deals:audf_9"   # "Assigned Rep", on deals
+  gw client reps acme --owner-from "companies:sfdc_owner_id"   # "Salesforce Owner ID", on companies
+```
+
+You choose once per client, here or on the client page. The same command changes the choice later. The field has to hold the owner's CRM ID: a record with a name in it is held, and `gw client reps` says how many there are.
+
+#### What a yes to the plan covers
+
+A play that hands work to reps says in its plan which field it reads a record's owner from (`ownerFrom` in `prereqs.json`). Gate A shows where the client's owners come from. When the plan reads another field, it says so, with the command that has the plan changed.
+
+Your yes covers that field. When the client's owners come from another one afterwards:
+
+- **Before you approve:** the approval you copied is refused, and names both fields.
+- **At Build:** the play stops before anything is built, with one command that plans again with the new field.
+- **At Gate B:** it is the first line, with the same kind of command.
+
+A query or a filter that asks deals for an owner field they don't have is sent back, at Plan and at Build. Greenware reads only queries and filters for that, never a sentence, a comment or a prompt. When no step of the draft names the field, Gate B says that it can't tell, and the play goes on.
+
+Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 96% of the companies, fifty others share the rest, and three companies have no owner. Four people there have two companies each, and one has none.
 
 | The record's owner | What happens |
 |---|---|
 | On the list, active | They get it |
 | Left, and someone takes over | That person gets it. The workflow records who it came from |
 | Left, and nobody takes over | Held, with the reason |
+| Not a person, or an owner with nearly every company whom nobody answered for | Held, with the reason |
 | Left, and the person who takes over left too | Held, with the reason. It is never passed on a second time: name someone who still works there |
 | Not on the list | Held, with the owner ID |
 | Blank | Held: "this record has no owner" |
+| A person with several companies, all of one owner | That owner gets them. A company without an owner doesn't count |
+| A person with a company whose owner couldn't be read | Held: "the owner of one of this person's companies couldn't be read" |
+| A person with several companies of different owners | Held: "this person's companies have different owners" |
+| A person whose companies have no owner | Held: "this person's companies have no owner" |
+| A person with no company in Clay, or when nothing could be read | Held: "no owner was read for this person: no company in Clay, or one that couldn't be read" |
+| Something that isn't an owner ID, such as a company as the trigger gives it, or Clay's own number for a company | Held: "this step got a value, which isn't an owner ID" |
 | On the list as active, but the CRM says they are inactive | Held, when the workflow uses Salesforce or HubSpot. The list is only what someone said once, so the workflow asks the CRM too |
 
 A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It trusts the list, and Gate B says so. When a rep leaves, record it with `gw client reps`.
 
 ### If you skip it, Gate A asks
 
-A play that meets an owner who isn't on the list asks once at Gate A, before anything else:
+The client page asks nothing about owners who have no name: it has one line for all of them. A play that hands work to reps asks at Gate A about the owners who aren't on the list, each with their won and open deals:
 
 ```text
-Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+1. Who are these deal owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. 005SIM000000106AAA (26 won, 15 open), 005SIM000000103AAA (17 won, 8 open)
 ```
 
-Answer in the approval. It is saved for this play and the next ones:
+When the owners come from companies, a client can have a hundred of them. The plan names the audiences whose records go to their owners (`repRecords` in `prereqs.json`), Greenware counts whose records they hold today (free), and the question is about those owners alone, the ones with the most records first:
+
+```text
+1. Who are these account owners? … 005SIM000000002AAA (1 record in this play; 1 company, 1 with a won deal and 1 with an open one), 005SIM000000001AAA (1 record in this play; 3 companies, 1 with a won deal and 0 with an open one). The other 49 account owners aren't needed for this play
+```
+
+Gate A also names the audiences it counted, the day, and what nobody gets:
+
+```text
+8 records in "[GREENWARE] everybody" have 2 account owners (counted 2026-12-27). 1 has no owner: it is held. 1 person has no company in Clay, so nobody owns them: held. 2 are people whose companies have different owners: they are held when Clay gives the workflow all their companies, because nobody says which owner counts. By the rep list as it is, Riley Novak gets 2, and 6 are held.
+This play hands over people. One whose companies have different owners is held when Clay lists all those companies. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them
+Held: owner 005SIM000000002AAA isn't a person (2 records in this play; 1 company, 1 with a won deal and 1 with an open one)
+```
+
+Gate A says how many each rep gets also when every owner is on the list already and there is nothing to answer.
+
+#### When the records are people
+
+In Clay a person can belong to several companies. The workflow collects the owners of all of them and decides once: the person goes to one rep, or is held. Build refuses a draft that takes one company, in a setting or in code (`accounts[0]`), or by a single lookup of the person's domain. It also refuses one that gives the step one owner, or decides once for each company. Your own audience of people counts too, when only the plan's `source` row names it. When Clay doesn't say what an audience holds, Build checks as if it held people.
+
+A trigger on an audience of people gives the person's own fields, and in `accounts` only Clay's own record ID of each company (sometimes its name): no owner and no domain. So the workflow looks each company up in Audiences by that ID and reads the owner there. Build refuses a draft that takes `accounts` itself for the owner. A company whose owner couldn't be read holds the person: it may be anybody's.
+
+Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gives only one, that company's owner gets the person, and nothing shows it. Both gates say so. Gate B also says how many companies Clay gave with each tested person.
+
+Verify compares each tested person with Clay's own records, which is free: the companies Clay lists for them, and the owner on those companies. When Clay lists a company that the run didn't get, or the run used another owner, Verify's report is refused until its failed check says so: it names the runs and the step. Leaving that run out of the report, or failing another check, doesn't get past it. When Clay's answer isn't clear, or the companies have different owners, Gate B says that it can't tell. The warning goes once a tested person with several companies got all of them, with the owner Clay has on them:
+
+```text
+Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
+```
+
+```text
+Clay gave 1 tested person 1 company and 1 tested person 2 companies. 1 tested person with several companies got all of them, with the owner Clay has on them
+```
+
+After Publish the same check stands in `ops.md`, under "Check a person with two companies".
+
+An audience of people can also ask something of the company, such as its country. Clay judges that and the owner on the same company, and the workflow goes by all of them. So Greenware gives no numbers then:
+
+```text
+Greenware can't tell how many records each rep gets ("[GREENWARE] at a US company" picks people by something of their company, and Clay would count only the owner of that company). The owners of all of a person's companies count, not only of the one this audience matched
+```
+
+Two limits. A play over companies that finds people later, and reaches the same person through two companies, isn't checked: each company's owner could get them. And Build refuses two "who gets this" steps on separate branches of a play over people, also when each person takes only one branch.
+
+With more than two owners in the question, answer for the ones you know, each with its owner ID (`1: 005SIM000000002AAA = Sam Idris, sam@acme.example, active`), and the others stay held. `1: not a person` means every owner asked about, and is read back to you first.
+
+What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty, Clay can't count, there are too many owners to count, an audience of people asks something of their company, or a record matches nobody on Clay's complete list, it says why and asks about all of them. An owner Clay lists only since the count is named as not counted. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
+
+When the list hands work to nobody yet, the gate starts with that, and with the two ways forward:
+
+```text
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer "1: hold-their-accounts"
+```
+
+There is no recommendation then, so `all as recommended` doesn't approve it. The command `gw show` prints has `<your ruling>` where your answer goes, and is refused as it stands. Greenware never picks a person, and holds everything only when you say so.
+
+To say who they are, answer in the approval. It is saved for this play and the next ones:
 
 ```bash
-gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, active'
+gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, active | left, Riley Novak takes over'
 ```
 
 The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.
 
 Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their name or address was corrected, it has to go back to Build before it can be published.
 
-With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`.
+
+The question follows the list while the play waits. Fill in the list with `gw client reps acme`, and look at the gate again:
+
+| The list now | What Gate A asks |
+|---|---|
+| Every owner is on it, and somebody gets work | Nothing. The play uses the list |
+| Some owners are on it | Only about the others. `as recommended` uses the list, and holds what the others own |
+| Clay names somebody who isn't confirmed | About them. `as recommended` puts the names it shows on the list: check them first |
+| It hands work to nobody | About everyone, without a recommendation |
+
+A command you copied before the list changed is refused once. The refusal shows what the gate asks now, with a new command:
+
+```text
+gw: Gate A changed since you reviewed it. acme's rep list changed, and with it what Gate A asks about their reps or who gets the work. Review it again with gw show acme/reps-01, then approve with the hash it prints (…). Nothing was approved.
+```
+
+Under it stands everyone the new command saves or hands work to, in full: name, work email, and who takes over from someone who left. What changed since the review you read has the earlier version beside it:
+
+```text
+Who gets the work, and whom a yes saves:
+  Clay says owner 005SIM000000101AAA is Ana Novak, ana@acme.example, active (was Riley Novak, riley@acme.example, active) (17 won and 8 open deals); nobody has confirmed it. A yes saves them as active
+  Pat Osei left, so every account they own goes to Ana Novak, ana@acme.example (was Pat Osei, left. Riley Novak, riley@acme.example, takes over) (3 won and 1 open deal there), before any split or other rule of the plan. To change it: gw client reps acme
+```
+
+The same goes for a first approval without `--expect`: if a yes saves names from Clay, or the list changed since the plan was made, you see the names first and approve with the command under them.
+
+What you typed with it is repeated there, so you don't lose an answer to another question. The other questions keep their numbers.
+
+When the list sends the accounts of someone who left to one person, Gate A says that too, because it goes ahead of a split or any other rule in the plan:
+
+```text
+owner 005SIM000000103AAA left, so every account they own goes to Riley Novak, riley@acme.example (17 won and 8 open deals there), before any split or other rule of the plan. To change it: gw client reps acme
+```
+
+To have those accounts split like the ones nobody owns, change the list or the plan before you approve.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
+
+A rejection saves nobody on the list, and its comment is kept in the play, which is committed. While Gate A's question about the reps is open, `gw` doesn't save a comment with an email address on its own judgment. It shows you the line and asks once whether the address belongs there:
+
+```text
+Nothing was rejected, and nothing was saved: "Send alerts to ops@acme.example" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git.
+Does the address belong there, and in git with the play? [y/N] › y
+✓ Rejected Gate A for acme/lookalikes-01: back to Plan with your comment
+```
+
+Only you can answer that, in your own terminal, in the popup or on the board. No flag does, but for a reason given with `--waive-gold`, `--accept-unverified` or `--accept-failed`: gw shows that one back with the address named, and the `--confirm <code>` it prints is your yes to both. The same question comes up in `gw accept`, `gw todo done --value`, `gw client decide` and `gw client standard`. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
 
 ### When the list changes later
 

@@ -15,6 +15,7 @@ import { acknowledge } from "../src/core/inbox-acks.ts";
 import { damagedPlays, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { readRep, saveReps } from "../src/core/reps.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
 import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
@@ -85,6 +86,9 @@ describe("a state.json that can't be read", () => {
     expect(item).toMatchObject({ play: "acme/bad", damaged: true });
     acknowledge(t.f, item!, "I know about this one");
     expect(listInbox(t.f)).toHaveLength(1);
+    // With the play unreadable, a rep's address in the reason is still asked about.
+    saveReps(t.f, "acme", [readRep("005SIM000000001AAA", "Riley Novak, riley@acme.example, active")], "dana");
+    expect(() => acknowledge(t.f, item!, "Riley (riley@acme.example) looks at it")).toThrow("email address");
     expect(renderStatus(t.f, [], { width: 160, links: false, damaged: damagedPlays(t.f) })).toContain("acme/bad");
   });
 });

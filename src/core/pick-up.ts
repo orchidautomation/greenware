@@ -12,7 +12,7 @@ import { previewCuts } from "./cuts.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { earlierPublish, personSaidGo } from "./earlier-publish.ts";
 import { nowIso } from "./fsutil.ts";
-import { approvalPath, decideGate, loadApproval, tellVoided } from "./gates.ts";
+import { approvalPath, decideGate, loadApproval, reasonOnRecord, tellVoided } from "./gates.ts";
 import { holderName, inspectRun, type RunInspection } from "./lease.ts";
 import { gateBAudienceNote } from "./live-audience.ts";
 import type { Next } from "./next.ts";
@@ -23,6 +23,7 @@ import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { quoteArg } from "./reasons.ts";
 import { Approval, type PlayState } from "./schemas.ts";
 import { shownBack } from "./secrets.ts";
+import { hiddenIn } from "./kept-addresses.ts";
 import { pendingBuildTodos } from "./setup.ts";
 import { MAX_DEAD_MS } from "./wait-out.ts";
 
@@ -75,7 +76,7 @@ export function goesOn(f: Factory, play: PlayState): boolean {
 export function voidApproval(f: Factory, ref: PlayRef, gate: "A" | "B", why: string): void {
   const a = loadApproval(f, ref, gate);
   if (a?.decision !== "approved") return;
-  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why } });
+  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why: reasonOnRecord(why) } });
   writeSignedRecord(f, approvalPath(f, ref, gate), "approval", voided as unknown as Record<string, unknown>);
   tellVoided(f, ref, voided);
 }
@@ -202,7 +203,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     // The approval first: once refused, it is never tried again, whatever is put back.
     const why = !away || e.message.startsWith("Clay is unavailable") ? e.message : `Clay is unavailable, so what the gate showed can't be checked${e instanceof ClayUnavailableError ? `: ${e.message}` : ""}`;
     voidApproval(f, play, a.gate, why);
-    return setStatus(f, now, "gate", asksAgain(`Greenware was stopped before it applied your approval, and it no longer applies: ${why.split("\n")[0]}${wordsOf(a)}`, was));
+    return setStatus(f, now, "gate", asksAgain(`Greenware was stopped before it applied your approval, and it no longer applies: ${reasonOnRecord(why)}${wordsOf(a)}`, was));
   }
   return loadPlay(f, play);
 }
@@ -223,7 +224,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
     needsHuman: true,
     reason: `Greenware was stopped before it finished ${command === "reject" ? "rejecting" : "reopening"} Gate ${gate}: this is the same decision again, in the words on record`,
   });
-  const words = (a: Approval) => quoteArg((a.comment ?? "").trim());
+  const words = (a: Approval) => quoteArg(hiddenIn(f, play, (a.comment ?? "").trim()));
   const here = decidedHere(f, play);
   if (here?.decision === "rejected" && !here.voided && here.by !== GW && !REOPENED.test(here.comment ?? "") && run().state !== "live") {
     const { to, rows, approve, asIs } = here.sentBack ?? {};
@@ -236,7 +237,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
     for (const s of order.slice(0, Math.max(at, 0)).reverse()) {
       const a = s.gate ? loadApproval(f, play, s.gate) : null;
       const said = a && a.decision === "rejected" && !a.voided && a.by !== GW ? REOPENED.exec(a.comment ?? "")?.[1] : undefined;
-      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(said)}${a!.sentBack?.approve ? " --approve" : ""}${a!.sentBack?.asIs ? " --as-is" : ""}`);
+      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(hiddenIn(f, play, said, true))}${a!.sentBack?.approve ? " --approve" : ""}${a!.sentBack?.asIs ? " --as-is" : ""}`);
     }
   }
   return null;

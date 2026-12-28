@@ -1,8 +1,14 @@
+import type { ClayCallResult } from "../src/clay/clayx.ts";
+import { AUDIENCE_LOOKUP } from "../src/clay/audience-lookup.ts";
+import { compareCompanies } from "../src/core/person-companies.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
+import { runHandlers } from "../src/clay/twin-code.ts";
+import { PACKAGE_ROOT } from "../src/core/factory.ts";
+import { whoCode } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** A run on the twin follows the graph and records each step (ORCHID-768). */
@@ -27,7 +33,7 @@ const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });
 const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
 const inputs = (properties: object) => ({ type: "object", properties });
-const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
+const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: actionKey === AUDIENCE_LOOKUP.key ? AUDIENCE_LOOKUP.packageId : "pkg_clay", inputMappingConfig }];
 const rule = (id: string, field: string, operator: string, value?: unknown) => ({ id, name: id, condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: [field], operator, ...(value === undefined ? {} : { value }) }] } });
 
 function draft(trigger: object) {
@@ -449,5 +455,98 @@ test("a retest of a tool needs only the values that come from the bad run typed,
   expect(marked(alone)).toBe(true);
   for (const [given, bad] of [[{ limit: 5 }, true], [{ v: "x.example", limit: 5 }, true], [{ v: "x.example", domain: "x.example" }, false]] as const) {
     expect({ given, bad: marked(test(alone, "--inputs", JSON.stringify(given))) }).toEqual({ given, bad });
+  }
+});
+
+test("where the deals have no owner, an account agent gives the company's own, and none for a deal's", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
+    const agent = d.node({ nodeType: "agent", name: "Read the account", incomingEdges: [{ sourceNode: d.start }] });
+    clay("workflows", "nodes", "create-account-agent", d.wf, agent, "--name", "Reader");
+    const text = { type: "string", description: "A CRM user ID" };
+    clay("workflows", "nodes", "update", d.wf, agent, "--input", JSON.stringify({ outputSchema: { deal_owner: text, account_owner_id: text, owner_id: text } }));
+    const [northwind, initech] = run(d.wf, [{ recordId: 101 }, { recordId: 103 }]) as [string, string];
+    expect(steps(d.wf, northwind, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: OWNER_ID, owner_id: OWNER_ID });
+    expect(steps(d.wf, initech, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: null, owner_id: null });
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("a people trigger gives a person's own fields and the record IDs of their companies: no owner and no domain", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
+    const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { got: "array" }, incomingEdges: [{ sourceNode: d.start }] });
+    const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-in-audiences", { entityType: lit("ACCOUNT"), "fields|fieldsToFilterBy": lit(["__entity_id__"]), "fields|__entity_id__": ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
+    const [kofi, lena] = run(d.wf, [{ recordId: 107 }, { recordId: 108 }]) as [string, string];
+    const got = (id: string) => steps(d.wf, id, "--node-id", echo)[0]!.stepOutputs.got;
+    // Two companies, each only its record ID, and nothing of the person outside `fields`.
+    expect(got(kofi)).toEqual(["Kofi", [{ id: expect.any(Number) }, { id: expect.any(Number) }], null]);
+    expect(got(lena)).toEqual(["Lena", [], null]);
+    // The owner is on the company, found by that ID.
+    expect(JSON.stringify(steps(d.wf, kofi, "--node-id", read)[0]!.stepOutputs)).toContain("005SIM");
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("a filter on people judges all its conditions on the company on one company, and somebody with no company meets none", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const group = (combinationMode: string, ...items: object[]) => ({ type: "GroupOp", combinationMode, items });
+    const owner = (operator: string, value?: string) => ({ type: "BinOp", key: "sfdc_owner_id", dataPath: ["account_entity_field_values", "field", "sfdc_owner_id"], operator, ...(value ? { value } : {}), entityType: "ACCOUNT" });
+    const named = (value: string) => ({ type: "BinOp", key: "first_name", dataPath: ["contact_entity_field_values", "field", "first_name"], operator: "Equal", value, entityType: "CONTACT" });
+    const count = (...items: object[]) => clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify(group("And", ...items))).count as number;
+    // Lena has no company: neither with an owner nor without one.
+    expect([count(named("Lena")), count(named("Lena"), group("Or", owner("Empty"), owner("NotEmpty"))), count(named("Lena"), owner("Empty"))]).toEqual([1, 0, 0]);
+    // Ines has one company with an owner and one without: each is met by one of them, both by none, however deep they stand.
+    expect([count(named("Ines"), owner("Empty")), count(named("Ines"), owner("NotEmpty")), count(named("Ines"), owner("Empty"), owner("NotEmpty")), count(group("And", named("Ines"), owner("Empty")), owner("NotEmpty"))]).toEqual([1, 1, 0, 0]);
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("the steps the handoff reference gives for people read every company, and hold whoever has one that couldn't be read", async () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const part = readFileSync(join(PACKAGE_ROOT, "knowledge", "synthesis", "07-handoffs-graph.md"), "utf8").split("### The owners of a person's companies")[1]!;
+    const [steps1, code] = ["json", "python"].map((x) => new RegExp("```" + x + "\\n([\\s\\S]*?)```").exec(part)![1]!) as [string, string];
+    const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
+    const lookupPackage = AUDIENCE_LOOKUP.packageId;
+    const ids: Record<string, string> = { trigger: d.start, package: lookupPackage };
+    for (const step of JSON.parse(steps1) as { name: string }[]) ids[step.name] = d.node({ ...JSON.parse(JSON.stringify(step).replace(/"<([^>]+)>"/g, (all, name: string) => (ids[name] ? JSON.stringify(ids[name]) : all))), ...("code" in step ? { code } : {}) });
+    const RILEY = OWNER_ID;
+    const SAM = OWNER_ID.replace("1AAA", "2AAA");
+    const reps = [RILEY, SAM].map((ownerId, i) => ({ ownerId, name: `Rep ${i}`, email: `rep${i}@acme.example`, status: "active" })) as unknown as Parameters<typeof whoCode>[0];
+    const who = d.node({ nodeType: "code", name: "Who", code: whoCode(reps, false), inputSchema: inputs({ owner_id: pin(ids.Owner!, "$.owner_ids", "array") }), outputSchema: { send_to: "string", reason: "string" }, incomingEdges: [{ sourceNode: ids.Owner! }] });
+    // Riley twice; Riley and Sam; Sam and a company without an owner; no company.
+    const got = run(d.wf, [105, 104, 106, 108].map((recordId) => ({ recordId }))).map((id) => { const x = steps(d.wf, id, "--node-id", who)[0]!.stepOutputs; return x.send_to || x.reason; });
+    expect(got).toEqual([RILEY, expect.stringMatching(/^held: this person's companies have different owners: /), SAM, expect.stringMatching(/^held: no owner was read for this person: /)]);
+    // Clay's own list of their companies, beside what the runs had: Riley twice is the one that shows something.
+    const read = async (calls: string[][]) => calls.map((x) => ({ exitCode: 0, json: clay(...x) }) as unknown as ClayCallResult);
+    const person = (id: number, companies: number, owners: string[]) => ({ id: String(id), companies: (clay("audiences", "records", "get", "--entity-type", "people", "--ids", String(id)).data[0].relatedRecords.items as { recordId: number }[]).slice(0, companies).map((x) => String(x.recordId)), owners });
+    expect(await compareCompanies(read, [person(105, 2, [RILEY, RILEY]), person(104, 2, [RILEY, SAM]), person(108, 0, [])], "sfdc_owner_id")).toEqual({ same: 2, several: 1, unsure: 1, missed: 0, companies: 0, otherOwner: 0, wrong: [] });
+    expect(await compareCompanies(read, [person(105, 1, [RILEY]), person(105, 2, [SAM, SAM])], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 1, companies: 1, otherOwner: 1, wrong: [0, 1] });
+    // Riley and Sam have a company each: the step got one of them, or a third person. Only the right two can't be told.
+    for (const used of [[RILEY], [SAM], [RILEY, OWNER_ID.replace("1AAA", "3AAA")]]) expect(await compareCompanies(read, [person(104, 2, used)], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 0, companies: 0, otherOwner: 1, wrong: [0] });
+    // One lookup failed and is left out of the list, or found nothing.
+    const answer = (...records: object[]) => ({ success: true, result: { records } });
+    const found = answer({ fields: { sfdc_owner_id: RILEY } });
+    const none = answer({ fields: { sfdc_owner_id: null } });
+    const accounts = [{ id: 1 }, { id: 2 }];
+    const two = answer({ fields: { sfdc_owner_id: RILEY } }, { fields: { sfdc_owner_id: RILEY } });
+    // More than one match, and answers in a shape nobody has seen: none of them picks an owner.
+    const odd = [two, answer("x" as unknown as object), answer({ fields: [RILEY] }), { success: true, result: [{ sfdc_owner_id: RILEY }] }, { success: true, result: { records: { sfdc_owner_id: RILEY } } }, null];
+    expect(runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: odd.map((x) => ({ inputs: { accounts, read: [found, x] } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids)).toEqual(odd.map(() => [RILEY, null]));
+    const owners = runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: [[found], [found, answer()], [found, answer({ fields: { id: 1 } })], [found, none]].map((read) => ({ inputs: { accounts, read } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids);
+    expect(owners).toEqual([[RILEY, null], [RILEY, null], [RILEY, null], [RILEY, ""]]);
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
   }
 });

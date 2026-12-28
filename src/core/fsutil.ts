@@ -4,6 +4,7 @@ import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync
 import { basename, dirname, join, sep } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
+import { beforeWrite } from "./addresses.ts";
 import { printable } from "./printable.ts";
 
 /**
@@ -182,6 +183,7 @@ export function removeFile(path: string): void {
  */
 export function writeAtomic(path: string, content: string, mode?: number, durable = false): void {
   requireInside(path);
+  beforeWrite(path, content);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
@@ -253,6 +255,7 @@ export function writeYaml(path: string, value: unknown): void {
 
 export function appendJsonl(path: string, value: unknown): void {
   requireInside(path);
+  beforeWrite(path, JSON.stringify(value), true);
   mkdirSync(dirname(path), { recursive: true });
   // Writing through a link whose file is gone would make a new, empty one, and what the old one held would read as nothing.
   if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) requireReadable(path);

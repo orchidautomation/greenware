@@ -80,6 +80,7 @@ acme/p-01 was not started: its idea names globex too. If it is for acme: gw run 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
 - `--id <play-id>` names the play (otherwise one is made from the idea, usually without the email addresses and phone numbers in it).
+- An email address in the idea that may be a rep's is [asked about once](/reference/cli#an-email-address-in-your-words) before the play starts, because the idea goes to git with it.
 - `--no-run` creates it without starting it. `gw run` starts every ready play later (never one whose idea names another client), or `gw run <client>/<play>` one.
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
@@ -317,7 +318,7 @@ next: Gate A is your decision: review spec.md, contract.json, plan.md, …
   or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. An approval without `--expect` counts [for the review last shown](#an-approval-without---expect), while all of it is as it was; at Gate A that list must also have nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. For a play that hands work to reps it covers [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks) too, and the question about it follows the list while the play waits. An approval without `--expect` counts [for the review last shown](#an-approval-without---expect), while all of it is as it was; at Gate A that list must also have nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 `gw show` prints the whole filter of each audience the plan uses, in words, recipes and reused saved audiences included. Read those lines before you approve: Clay gets exactly that filter.
 
@@ -386,8 +387,8 @@ ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)
     ! Can't be undone: switches the run mode of "Play settings" from "test" to "live". What it lets
       out stays out
 WHO   Once live, this acts outside Clay:
-        ! Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that
-          is: the confirmed list holds CRM owners.
+        ! Rep task: seed AE → a Clay user, who may change with each record. Your rep list isn't used,
+          so it can go to someone who left.
         Add buyers to the email campaign → a system: Smartlead
         Tell the AE in Slack → fixed: C0SALES
         Email each buyer → the prospect (in `to`)
@@ -472,7 +473,7 @@ The review now:
 …
 ```
 
-Every part of the review counts: its files, your open questions, the client's decisions and saved opt-out lists, what its audience map says of this play, the numbers of records, the limits in `factory.yaml`, the warnings and the to-dos. Flags such as `--comment` and `--waive-gold` change what is recorded, never whether this check runs.
+Every part of the review counts: its files, your open questions, the client's decisions and saved opt-out lists, its rep list when the play hands work to reps, what its audience map says of this play, the numbers of records, the limits in `factory.yaml`, the warnings and the to-dos. Flags such as `--comment` and `--waive-gold` change what is recorded, never whether this check runs.
 
 What changes by itself doesn't ask for the same yes again:
 
@@ -716,11 +717,21 @@ Once live, this acts outside Clay:
   Tell the team → fixed: C0SALES
   Email the rep → rep (in `to`), as the client's rep list says, or nobody
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
-  Call them → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.
+  Call them → a Clay user, who may change with each record. Your rep list isn't used, so it can go to someone who left.
   Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
 The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. Greenware knows which field says who gets it for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names the field, as in `rep (in to)` above, and Build checks that field. Gate B also lists every other field of that step that changes by row, so you can see it if the plan named the wrong one.
+
+A Clay rep task has one line at Gate B, and it says what the built step really does:
+
+```txt
+  Call them → the owner ID that "Account owner" gives for each record. Your rep list isn't used, so it can go to someone who left. Greenware didn't check that this ID is a Clay user.
+  Call them → always the same person, whatever the record: the Clay user 005SIM000000001AAA (Riley Novak, by your rep list).
+  Call them → Greenware can't tell from the draft who gets it.
+```
+
+When the play promised that somebody else gets the work of an owner who left, and the task still goes to that owner, that stands under `READ THIS FIRST`. [What to do](/reference/troubleshooting#-doesnt-do-what-was-planned-for-an-owner-who-left).
 
 For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: one warning at Gate A names the steps it doesn't say it for.
 
@@ -1108,6 +1119,8 @@ audience "Closed won" (audseg_123, companies): saved 1,204 → reviewed 4,812 re
     all of:
   -   account.field.employees GreaterThan 200 entityType="ACCOUNT"
   +   account.field.employees GreaterThanOrEqual 100 entityType="ACCOUNT"
+The review now:
+…
 To apply the reviewed filter, this approves with it: gw approve acme/lookalikes-01 --gate A --update-audience audseg_123 --expect 4bdb7d13…
 Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).
 ```

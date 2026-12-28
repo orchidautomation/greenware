@@ -3207,6 +3207,8 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
+`acme's rep list changed, and with it what Gate A asks about their reps or who gets the work.` means somebody saved a change with `gw client reps` after you read the review. Nothing in the plan's files is wrong. The message shows the gate as it is now and ends with a new approval command. Above that command stands every name, work email and takeover it saves, with `(was …)` where the review you read had something else. What you typed before is repeated in it. See [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks).
+
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
 
 `The client's audience map says something else of whom this play leaves out.` appears at Gate A and Gate B: the map was read or answered again after the review you read, or it was edited. Nothing was approved. The message goes on with the review as it is now, the `Audience map:` lines included, and the command that approves that.
@@ -3223,6 +3225,46 @@ The review now:
 You approved without `--expect`, and an approval counts only for the review last shown, as it still is. Either nobody opened it since the play reached the gate, or something in it is different now, which the message names. Read the review it prints, then run the command under it. In a script, run `gw show <client>/<play>` before `gw approve`. [What counts as a change](/guides/running-plays#an-approval-without---expect).
 
 `The gw that showed you this review didn't keep all it showed, so nobody can tell whether that changed.` means that you updated `gw` between reading and approving. Read the review once more.
+
+### "Left out of the rejection, because it only says who a rep is"
+
+```txt
+Left out of the rejection, because it only says who a rep is: "2: Riley Novak, riley@acme.example, active". It isn't saved anywhere
+Who the client's reps are goes on their own private list: gw client reps acme
+```
+
+The comment of `gw reject` is kept in the play's files, which are committed, so a rep's name and email don't belong there. The comment held only answers to what the gate asks, and this one says who a rep is. The others are kept, and the play goes back with them. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list).
+
+`Nothing was rejected: "2: Riley Novak, …" only says who the client's reps are …` means the comment held nothing else: say what is wrong with the plan.
+
+### "Nothing was rejected, and nothing was saved: … has an email address"
+
+```txt
+gw: Nothing was rejected, and nothing was saved: "Cut the wait, 2: Riley Novak, riley@acme.example, active" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git. If it says who a rep is, put that on the list by itself: gw client reps acme --rep "005SIM000000101AAA = <name>, <work email>, active". Then send the rest again without it. If the address belongs in what you wrote, only you can say so: run this in your own terminal, and answer its question: gw reject acme/lookalikes-01 --gate A --comment "<the same words>"
+```
+
+`gw` doesn't guess whose address it is. Take one of the two ways:
+
+- **It is a rep's.** Run the `gw client reps` command with their details filled in, then send your reason again without them.
+- **It belongs in the reason**, such as `Send alerts to ops@acme.example instead of the owner`. In your own terminal, in the popup and on the board you are asked once: answer yes, and your words are kept as typed. Answer no, and nothing is saved: the popup shows them again, and the board leaves them in the box. No flag answers it, `--as-is` included, so an agent or a script can't: run the command in your own terminal. A reason given with `--waive-gold`, `--accept-unverified` or `--accept-failed` is the exception: gw shows it back with the address named and prints a `--confirm <code>` for exactly those words, and that one yes covers both.
+
+`gw approve`, `gw reopen`, `gw stop`, `gw answer`, `gw accept`, `gw todo done --value` and `gw inbox ack` do the same. So do `gw client decide` and `gw client standard`, whose words go into the client's settings: there the message starts `alerts.to wasn't decided`, or `… wasn't set`. Your yes is about the address alone: `not yet, ask riley@acme.example first` still approves nothing until you choose. An address that already stands in the plan or the client's settings needs no yes, unless it is on the client's rep list. After Gate A the message says `it names one of acme's deal owners`: the address is on the client's rep list, or on the same line as an owner ID.
+
+`gw client standards --accept` asks the same about what research proposed, and nothing is accepted before your yes. An address in its usual form is never saved in a standard, with or without a yes: see [`is an email address, and a client's rules never hold one`](#an-email-address-in-the-clients-rules).
+
+With more than one play waiting at Gate A with the question, the message names them: `the question about who acme's reps are (acme/east-01, question 2; acme/west-01, question 1) is open`. After three it says how many more.
+
+`Nothing was started, and nothing was saved: … has an email address` is the same about an idea, from `gw idea`, the popup or the board. `Nothing was done, and nothing was saved: …` is the same from any other command, such as `gw client read-only --note` or `gw client icp --set`. Nothing of that command has run yet.
+
+`Nothing was saved: "decision.outreach.owner=…" has an email address` comes from the client sheet (`Not taken: …` in guided setup). Your yes there is to the page, so it can't also keep an address. Put a rep on the list with the `gw client reps` command it prints. If the address does belong in the line, run the `gw client decide` or `gw client standard` command it names in your own terminal, and answer its question. A line without such a command, like `fields.closed_won`, is written without the address.
+
+`A file wasn't written, and nothing was saved: … has an email address` means `gw` was about to write an address you typed into a file that git takes, and nobody had asked you about it. The file is as it was. Run the command again without the address, and please report which command it was.
+
+### "`<the same address>` is a blank to fill in"
+
+A command that `gw` prints never repeats an email address it asked you about. Type the address where `<the same address>` stands, or leave it out, and run the command again.
+
+A name inside a sentence of yours ("Casey Doe shouldn't get these") is part of your reason, so it is kept, and committed with the play.
 
 ### "NOT IN THIS PLAY: the client's decision …"
 
@@ -3524,15 +3566,116 @@ A factory suppression list was re-saved after Build embedded the earlier list in
 ### Gate A or Gate B says that nobody gets anything
 
 ```txt
-Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer "1: hold-their-accounts"
 Nobody gets any of the 3 real rows tested (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
 Greenware can't tell who gets the 3 real rows tested (3: Clay didn't show what the step decided).
 Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
-At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). For a to-do, do it before go-live.
+At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list): the question follows it, so look at the gate again with `gw show`. `all as recommended` doesn't approve a play that hands nothing to anyone. If that is what you want, say it: `1: hold-their-accounts`. For a to-do, do it before go-live.
 
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
+
+An answer that the question doesn't offer any more, because the list changed, approves nothing:
+
+```txt
+Nothing was approved: acme's rep list hands work to nobody yet. Fill it in with gw client reps acme, or answer question 1 with who they are. To approve a play that hands nothing to anyone: "1: hold-their-accounts".
+Nothing was approved: question 1 doesn't offer "hold-their-accounts" now, because acme's rep list changed. gw show acme/reps-01 shows what it offers.
+```
+
+### "asks Clay for the deal field `owner_id`, and … deals had no such field"
+
+```txt
+prereqs.json asks Clay for the deal field `owner_id`, and acme's deals had no such field when they were read on 2026-12-27. A record's owner is in the company field sfdc_owner_id ("Salesforce Owner ID"). If the field is new: gw client reps acme --refresh
+```
+
+This client's owners are on the companies, and the plan or a built step asks deals for an owner. It would find nobody, so every row would be held. The stage is told and tries again. Greenware reads the client's fields once more before it refuses a plan for this.
+
+### "… fields that could hold who owns …'s records, and only a person can say which one does"
+
+A deal field may be about whoever works the deal, or two fields are named as the owner's ID. Greenware recommends none of them. Choose once per client with the command `gw client reps <client>` prints: `gw client reps <client> --owner-from deals:<field ID>`, or `companies:<field ID>`. Until then nobody new is read, Gate A doesn't ask about owners who aren't on the rep list, and what they own is held.
+
+`Clay no longer has the deal field …, which dana chose` means that the field is gone from Clay. The owners read before stay on the list. Choose another field the same way.
+
+### "Who owns …'s accounts: no field of its deals or companies in Clay is named like an owner"
+
+If a field holds the owner's CRM ID under another name, name it: `gw client reps <client> --owner-from companies:<field ID>`. If none does, sync the owner's ID from the CRM to a company or deal field in Clay, then run `gw client reps <client> --refresh`.
+
+### "has something in … that isn't an owner ID"
+
+The field holds names or other text on some records. The rep list goes by CRM owner ID, so a play holds those records. If another field has the ID, choose it with `--owner-from`.
+
+### "…'s owners come from … now, and your yes at Gate A was to …"
+
+```txt
+acme's owners come from the company field audf_owner ("Account Owner") now, and your yes at Gate A was to the company field sfdc_owner_id ("Salesforce Owner ID"). Nothing was built, because a draft on the earlier field could give records to the wrong owner. To plan with the new one: gw reopen acme/p-01 --gate A --comment "Read a record's owner from the company field audf_owner"
+```
+
+Somebody chose another field, or Clay's fields changed, after you approved the plan. Run the command: Plan runs again with the new field, and Gate A asks you once more. At Gate B the same line stands first, with the `gw reject` command. If the new field is wrong, choose the earlier one again with `gw client reps <client> --owner-from …` and `gw retry` the play.
+
+`The plan reads a record's owner from …, and the owners on …'s rep list come from another field` at Gate A means that the two never matched. An owner of the plan's field who isn't on the list gets nothing. The line has the command that changes the plan. When the plan asks the CRM for the owner (`Account.OwnerId`), the line only says that Greenware can't tell whether both name the same people.
+
+`Greenware can't tell from the draft that it reads a record's owner from …` at Gate B refuses nothing: no step names the field, for example because a function reads it. Look at who gets the tested rows.
+
+### "Greenware can't tell which account owners this play's records have"
+
+```txt
+Greenware can't tell which account owners this play's records have (the plan doesn't say which audiences hold them), so it asks about all of them
+```
+
+Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, its counts failed or don't add up, its people have no company in Clay, there are too many owners to count in one question to Clay, or a record matches no owner on Clay's list, which should have all of them. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
+
+An audience of people that asks something of their company gives no numbers either: `picks people by something of their company, and Clay would count only the owner of that company`. The workflow goes by the owners of all of a person's companies, so any count would be wrong. With everybody on the list already, the line reads `Greenware can't tell how many records each rep gets`.
+
+`prereqs.json: repRecords names "…", which is no audience of this plan` is for the planner, which tries again.
+
+### "owns 96% of the companies that have an owner: often a default owner, not a person"
+
+One owner has at least half of the client's companies. Greenware holds them until you say which it is: `gw client reps <client> --rep '<owner ID> = not a person'`, or, when somebody works all of them, `<owner ID> = <name>, <work email>, active, a person`. See [an owner with nearly every company](/cookbook/route-to-reps#an-owner-with-nearly-every-company). For someone who left, handing over that many companies needs the same word: `<owner ID> = left, Riley Novak takes over, a person`.
+
+### "is given one owner, and this play hands over people"
+
+Build stops a draft that could give one person to the wrong rep, or to two. A person can have several companies in Clay, each with its own owner. The workflow has to read all of them and decide once: the same owner everywhere gets the person, different owners hold them (`this person's companies have different owners`). `takes one of a person's companies` (its brackets say where: a setting, a line of code, or a lookup that runs once), `both decide who gets the same person` and `repeats, so it decides once for each company` mean the same. Build gets the message and tries again; you have nothing to do unless the play stops there.
+
+`gets its owner_id from $.accounts of the trigger, and no step on the way looks a company up` is Build's too. Under a trigger on people, `accounts` holds only Clay's own record IDs of the person's companies, and no owner. The draft has to look each company up in Audiences by that ID.
+
+### "Not proven: Clay may give the workflow only one of a person's companies"
+
+```txt
+Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
+```
+
+Both gates say this for a play that hands over people, and Gate B until a tested person came with several companies, the run got every one that Clay lists for them, and the owner it used is the one on them. If Clay gives only one of somebody's two companies, that company's owner gets them, though the other one may be someone else's. Find a person in Clay who has two, and run the command: Verify tests them, and the line then says how many companies Clay gave. If Clay gives only one of them, don't publish: hand over from an audience of companies instead. See [when the records are people](/cookbook/route-to-reps#when-the-records-are-people).
+
+### "Clay lists … of … tested person that the run didn't get"
+
+```txt
+verification.json: Clay lists 1 company of 1 tested person that the run didn't get (wfr_4c1). "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, and copy these sentences into its evidence
+```
+
+Verify reads each tested person in Clay and compares: which companies they have, and who owns those. `used another owner than Clay has on their companies, not all of them, or none` is the other half of it. The runs are named. Verify's report is refused until its failed check says this, also when another check failed, or when the report leaves that run out. Then the play goes back to Build with it. If the trigger itself leaves companies out, no draft can fix it: have it planned over an audience of companies, with `gw stop` and then `gw reopen … --gate A`.
+
+`Greenware can't tell whether the run had the right owner` stops nothing. Clay didn't list all companies of that person or an owner field on them, or the companies have different owners, which holds the person.
+
+### "this step got …, which isn't an owner ID"
+
+A tested or live row was held because the step that decides who gets it was given something else than an owner ID: a whole company, or Clay's own number for one. Nothing was sent. The draft reads the owner from the wrong place: `gw reject <client>/<play> --gate B --to build --comment 'Look each company up in Audiences by its record ID and read the owner there'`.
+
+`the owner of one of this person's companies couldn't be read` holds a person on purpose: that company may be somebody else's. Look at the run's lookup step, and run the row again.
+
+`no owner was read for this person: no company in Clay, or one that couldn't be read` is right for a person who has no company. If they have one, look at the run's lookup step.
+
+### "The page has no line "reps.…" to correct"
+
+The client page has one line for all owners Clay has no name for, so there is nothing to correct for one of them. Say who they are with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
+
+### "Clay gave no name for … owners"
+
+```txt
+Clay gave no name for 6 deal owners: the deals it holds have only the owner's ID, and it couldn't say whether one of its users is linked to those IDs. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you.
+```
+
+The line says `account owners` when the owner IDs come from the companies. Greenware asked Clay's own users too, and none could be matched to these owner IDs. Simulated Clay has no users to ask, so it always says this about deals that hold only the ID. Look the IDs up in the CRM, or ask someone who knows the team, and give each a name with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
 
 At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and what happened to the others:
 
@@ -3621,6 +3764,14 @@ Deleting `reps.json` is the last resort, because it costs more than the file. Ev
 
 Only plays that hand work to reps stop for this. Once it is right, use `gw retry <client>/<play>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
 
+### "… doesn't do what was planned for an owner who left"
+
+```txt
+"Call them" doesn't do what was planned for an owner who left. Sam Osei left, and by your rep list every account they own goes to Riley Novak. This task goes to the owner that "Account owner" gives, who may be the one who left. To change it: gw reject acme/p-01 --gate B --to plan --comment '"Call them": give the work to whom the rep list names, in Slack or the CRM'
+```
+
+Gate B says it under `READ THIS FIRST`. The play hands the work of an owner who left to somebody else: your rep list names who takes over, or a sentence of the plan says so, which is then quoted. A Clay rep task doesn't use the rep list, and this one takes the record's owner as it is. Run the printed command to have the work handed over in a step that uses the list. If the sentence is about something else, or the owner may keep the task, approve as usual.
+
 ### "Once live, this acts outside Clay" says "Greenware didn't check it"
 
 ```txt
@@ -3630,7 +3781,7 @@ Once live, this acts outside Clay:
   Notify by table → a system: the notify table, `domain` = `$.domain` of "the trigger". Greenware can't see who it writes to.
   Email the prospect → the prospect, `to` = `$.email` of "Find buyers", `subject` = a fixed value, not shown. Greenware can't tell which field says who gets it.
   Email the rep → rep, `to` = `send_to_email`. It also holds `cc` = ops@acme.example: check whether they get it too.
-  Call them → a Clay user, not checked against your rep list, `assigneeId` = `$.user` of "Pick a caller". Check in Clay who that is: the confirmed list holds CRM owners.
+  Call them → the owner ID that "Account owner" gives for each record. Your rep list isn't used, so it can go to someone who left. Greenware didn't check that this ID is a Clay user.
   Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
 ```
 
@@ -3644,7 +3795,11 @@ Under `WHO`, both gates list each step that sends or writes outside Clay. Gate A
 | `It also holds …: check whether they get it too` | Another field of the step holds an address or the record's owner, or is named for a recipient, such as a `cc` or a sender. If they shouldn't get it, reject to Build |
 | `Also changes by row: …` | Not a warning. The plan named the field that says who gets it, and these are the step's other fields that change by row. If one of them is where it really goes, the plan named the wrong field: reject to Plan. When the named field doesn't look like one for a recipient and another does, the line warns too, and no tested row counts for the rep |
 | `a fixed value, not shown` | It may be a password or key, so neither the gate nor the play's files repeat it. Greenware shows only email addresses, channel and user ids, and a web address up to its host. Open the step in Clay to read it |
-| `a Clay user, not checked against your rep list` | A Clay rep task goes to a Clay user, and the rep list holds CRM owners. Check who that is in Clay |
+| `a Clay user, who may change with each record` | Gate A: a Clay rep task goes to a Clay user, and the rep list holds CRM owners. If somebody else should get the work of an owner who left, reject and ask for a step marked `rep` |
+| `the owner ID that "…" gives for each record` | Gate B: the task goes to whoever owns the record, also when they have left. Clay takes a Clay user's ID or a member's email address there, so check that the first test task got to somebody |
+| `always the same person, whatever the record` | The task holds one Clay user. If each record should go to its own rep, reject to Plan |
+| `whoever your rep list names for each record` | The task takes its person from the step that reads the rep list, so an owner who left is replaced. Check that this person is a Clay user |
+| `Greenware can't tell from the draft who gets it` | No step can be seen to read a record's owner for this task, or to hold one fixed person. Open the task in Clay and see where its `assignee` comes from |
 | `Greenware can't tell whether that is the person the plan names` | The plan names a person, and Clay knows them by an ID. Look the ID up in Clay |
 | `As built, it sends nothing outside Clay` | The plan says that somebody gets something from this step, and the step sends nothing. If they should, reject to Build |
 | `The plan doesn't say who gets it` | The play was planned before plans said so, or it is a function. Nothing is blocked. Read each line, or reject to Plan for a plan that says it |
@@ -4170,9 +4325,13 @@ A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-an
 - `"wait for Dana, 200-2000 employees" has other words around the size`: the same question, answered with a size inside a sentence. gw can't tell whether the sentence is the rule. If it is, put it in double quotes: `rules.icp.company.default="HVAC companies with 300-900 employees"`. In a command, gw prints the whole line to send.
 - `Not taken: gw can't tell which line that is for` (in `gw start` and the Herdr popup): more than one question is open. Type one of the lines gw prints under it: each is your words with the name of a line that takes them. It prints three and names the others: `2 more lines take it too: reps.005…, reps.006…`. Start with the name of the one you mean. While one question is open, the answer alone is enough.
 - `Not taken: that answers no open question` and `Not taken: no question is open` (the same places): no open line takes your words as they are, so gw suggests none. Answer one of the questions it repeats, or start with the name of the line you want to fix.
-- `"…" is an email address, and a client's rules never hold one`: leave it out of the rule. A rep goes on the client's rep list (`gw client reps <client>`), and people to leave out go on a `gw client suppression` list. When it says `Nothing was accepted`, the address is in the rule it names in `clients/<client>/standards.proposed.json`: take it out there and accept again.
+- `"…" is an email address, and a client's rules never hold one`: see [the next entry](#an-email-address-in-the-clients-rules).
 - `Research's proposal holds an email address, so approving doesn't save it` (on the page): correct that line to the rule without the address, or take it out of that same file.
 - `… is somebody's contact detail`: the sheet's files go into git when you commit the factory. Put people to leave out on a list with `gw client suppression`.
+
+### An email address in the client's rules
+
+`"riley@acme.example" is an email address, and a client's rules never hold one` comes from `gw client standard`, `gw client standards --accept` and the client sheet, and nothing was saved. The rules go to git, and every stage reads them. Leave it out of the rule. A rep goes on the client's rep list (`gw client reps <client>`), and people to leave out go on a `gw client suppression` list. When it says `Nothing was accepted`, the address is in the rule it names in `clients/<client>/standards.proposed.json`: take it out there and accept again.
 
 ### A plan fails with "leaves out …, but the client's closed-won is …"
 
@@ -4526,7 +4685,7 @@ A function or routine play builds a workflow, and Publish turns the tested group
   acme/function-01: its source workflow "Normalize domain" (wf_123) is live in Clay, and nobody approved that: its csv_upload trigger starts it; edited since the test: "Normalize domain" changed (description)
 ```
 
-`gw check` reads it each time, also while the function is paused, because `gw pause` stops only the function. `gw show` and `ops.md` say it at once when it was live as Publish finished, and `gw show` repeats what the last check found. "edited since the test" names what the live version holds that wasn't tested; what the conversion itself changed isn't counted.
+`gw check` reads it each time, also while the function is paused, because `gw pause` stops only the function. `gw show` and `ops.md` say it at once when it was live as Publish finished, and `gw show` repeats what the last check found. "edited since the test" names what the live version holds that wasn't tested; what the conversion itself changed isn't counted. Git takes `ops.md` and the play's state, so those two only count the edits and leave out names typed in Clay; `gw check` shows them.
 
 - **It shouldn't run:** unpublish it in Clay, or pause its triggers there. The function keeps working. Then `gw check <client>`.
 - **It should:** `gw inbox ack drift:<client>/<play>:source --reason '<why>'` hides it until another version or trigger goes live.

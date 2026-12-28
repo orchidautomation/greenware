@@ -469,6 +469,8 @@ export interface Vouched {
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;
+  /** The lines whose email address the person said belongs in what the play keeps (kept-addresses.ts). */
+  address?: readonly string[];
   /** The words weren't typed: they are in a file, which `what` names, and stay there. What a person does next. */
   inFile?: string;
   /** Told which words `--not-a-secret` let through ("--comment"), for the play's record. Never the words. */

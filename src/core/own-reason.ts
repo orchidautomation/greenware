@@ -1,3 +1,4 @@
+import { addressesNamed } from "./kept-addresses.ts";
 import { fingerprintOf } from "./integrity.ts";
 import type { Factory } from "./factory.ts";
 import type { GateDecision } from "./gates.ts";
@@ -64,11 +65,11 @@ export function shownBackStep(gate: "A" | "B", own: readonly OwnReason[], cleare
 }
 
 /**
- * The value of `--confirm`: the person's yes to exactly these words on exactly this review. Other words, or another
- * review, make another one. It is made with the factory's secret, so only the refusal that shows the words back has it.
+ * The value of `--confirm`: the person's yes to exactly these words on exactly this review, and to the email addresses in
+ * them that they were told of. Other words, another review, or an address nobody named to them make another one. It is made with the factory's secret, so only the refusal that shows the words back has it.
  */
 export const confirmToken = (f: Factory, ref: PlayRef, gate: "A" | "B", hash: string, own: readonly OwnReason[]): string =>
-  fingerprintOf(f.root, JSON.stringify(["own reason", refString(ref), gate, hash, ...own.map((x) => [x.flag, oneLine(x.words)])])).replace(/^\w+:/, "").slice(0, 12);
+  fingerprintOf(f.root, JSON.stringify(["own reason", refString(ref), gate, hash, ...own.map((x) => [x.flag, oneLine(x.words)]), ...addressesNamed(f, ref, own.map((x) => x.words)).addresses.map((x) => ["address", x])])).replace(/^\w+:/, "").slice(0, 12);
 
 /** Whether the person said yes to these words after gw showed them back: the token of the printed command, or the words themselves from the popup and the board. */
 export function isConfirmed(f: Factory, ref: PlayRef, d: Pick<GateDecision, "gate" | "confirmed" | "expectedArtifactHash">, own: readonly OwnReason[]): boolean {

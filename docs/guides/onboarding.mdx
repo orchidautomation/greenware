@@ -207,18 +207,11 @@ Research ends with one page: the client's ideal customer beside its own wins, wh
 
 ```txt
 $ gw client sheet acme
-acme: 1 question for you, 2 known, 7 guesses, 10 gaps (read 2026-12-27)
+acme: 3 known, 5 guesses, 10 gaps (read 2026-12-28)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
 
-1 question first (approving takes the recommended answer)
-  ? Who is owner 005SIM000000001AAA? Write "Riley Novak, riley@acme.example,
-    active", or for someone who left "left, Riley Novak takes over"
-    1. hold for now (recommended)
-    To answer, for example: --correct "reps.005SIM000000001AAA=Riley Novak,
-    riley@acme.example, active"
-
-Nothing below needs an answer from you. Correct a guess if it is wrong. A gap is
+Nothing here needs an answer from you. Correct a guess if it is wrong. A gap is
 what gw couldn't find out, and it doesn't stop you from approving.
 
 Ideal customer profile
@@ -234,13 +227,13 @@ Who must never be contacted
          suppression_check (t_suppress), which fails closed
   …
 
+Sales reps
+  known  1 owner has no name yet. What this owner has stays held until somebody
+         names them. Nothing waits for that until a play sends work to them: its
+         Gate A asks then. To name them now: gw client reps acme
+  …
+
 What the client's fields mean
-  guess  In the company field "Active Customer", yes means a current customer.
-         fields.customer_value; no, or not filled in, for 2 of 2 companies with
-         a closed-won deal; yes on 0 companies; no, or not filled in, on 3; if
-         no means it, correct this line to "no"
-  guess  The customer field is the company field "Active Customer".
-         fields.customer; audf_customer, boolean; on for 0 of 3 companies
   gap    New business: not known yet.
          fields.new_business; no value of "Opportunity Type" reads as new
          business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1).
@@ -251,13 +244,15 @@ What the client's fields mean
   known  Closed-won means the deal field "Stage" is "Closed Won".
   known  Closed-lost means the deal field "Stage" is "Rejected".
 
+Couldn't be read this time
+  Its reps: Clay's users couldn't be read, so no name or email is proposed
+
 With every line's key, evidence and full list of values:
   gw client sheet acme --all
 
-1 question still open. What 1 owner owns stays held until you say who that is.
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect 55fd02aac545
+next: gw client approve acme --expect cbec33ee168e
 ```
 
 - **Questions** are at the top, when there are any, and the first line counts them: they are all that waits for you. They are places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
@@ -287,6 +282,10 @@ next: gw client approve acme --expect 55fd02aac545
       3. hold for now (recommended)
   ```
 
+- **Owners Clay has no name for** are one line, however many there are. The page asks nothing about them, and your yes records nobody. What they own stays held until somebody names them. A play that hands work to reps asks at its Gate A. `gw client reps` lists each one.
+- **An owner with nearly every company** is one question: is it a person, or the CRM's default owner? Until you say, what they own stays held: [an owner with nearly every company](/cookbook/route-to-reps#an-owner-with-nearly-every-company).
+- **Which field holds the owner** is a question when only you can say. Answer with the field, and the owners are read again: [when only you can say](/cookbook/route-to-reps#when-only-you-can-say-which-field-holds-the-owner).
+- **A rep who left** and whom nobody replaced is a question: who takes over? Until you say, what they own stays held.
 - **A rep you confirmed whom Clay now calls someone else** is asked about too, with `decide later` recommended. The rep on your list keeps getting the work until you choose.
 - **A number means the answer you saw at it.** gw turns it into that answer's own words as soon as it reads it. If the page changed before your yes, the command it prints has the person's name in it, never the number. When the new page no longer has that answer, gw says `Not kept`, and you answer again.
 - A **guess** has its evidence under it. Read these. A rep with `not known whether they still work there` is one Clay doesn't show as an active user: approving says that they do, and they get the work. The page names all of them again beside the approve command, `gw start` counts them where you press Enter, and the result says who they were:
@@ -310,8 +309,7 @@ next: gw client approve acme --expect 55fd02aac545
 In a terminal, `gw start` and the Herdr popup, the page stops at each screenful, because your yes covers all of it. Press Enter for more, or `n` to stop. The approve command, or the question that takes your yes, only comes after the last line. Beside it gw repeats what you leave open:
 
 ```txt
-12 questions still open. What 12 owners own stays held until you say who they
-are.
+2 questions still open. What 2 owners own stays held until you say who they are.
 ```
 
 An owner who waits for your decision while the rep on the list keeps the work is counted apart: `1 owner waits for your decision: the rep who has the work now keeps it until you choose.`
@@ -355,7 +353,7 @@ If that is right, this approves the whole sheet with it:
 next: gw client approve acme --expect 0ca250446914 --correct 'icp.size=50-1,000'
 ```
 
-What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. No email address is ever saved in a client standard, not even one at the client's own domain: reps go on the rep list. A rule research proposed with one in it stays off the page's yes, with the line saying how to settle it, and one in Clay's profile is saved as `(email left out)`. When a rule already in force holds an address, or any rule a phone number, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses a person's email address or phone number in a correction, except on a rep's own line, and it refuses one at the client's own domain too when it may be a rep's (it is on the rep list, stands beside an owner ID, or a play waits with its question about the reps). The message then names the command that asks you whether the address belongs there. The reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. No email address is ever saved in a client standard, not even one at the client's own domain: reps go on the rep list. A rule research proposed with one in it stays off the page's yes, with the line saying how to settle it, and one in Clay's profile is saved as `(email left out)`. When a rule already in force holds an address, or any rule a phone number, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
 
 The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page. It does the same when you correct closed-won and a yes/no field holds the customers, because that field is compared with the companies you won. Plays you start from then on already use the saved correction, also before you approve the new page: their `client-facts.md` has the corrected line, marked `(corrected on 2026-12-27 by dana; the page had not been approved again when this play started)`. A rep who changed is marked there by owner ID, never by name: `reps/reps.json` beside it holds the list. A running play gets rep changes too, because its workflow needs the list as it is now, and its line then says `after this play started`.
 
@@ -919,7 +917,7 @@ If the client's plays will hand work to reps, confirm who they are now. Otherwis
 gw client reps acme
 ```
 
-It lists who owns the client's won and open deals. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). The client sheet has the same list. When your yes to it changes who gets what, gw lists the plays that hand work to those reps, each with the command that moves it to the new list. A published play keeps sending to the earlier rep until you run its command.
+It lists who owns the client's won and open deals, or their companies when the deals don't say. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). The client sheet shows everyone who has a name, and one line for the others. When your yes to it changes who gets what, gw lists the plays that hand work to those reps, each with the command that moves it to the new list. A published play keeps sending to the earlier rep until you run its command.
 
 ### Suppression lists
 
@@ -1019,7 +1017,7 @@ Each fact about a client is written in one file. Everything else that shows it i
 | Which values mean closed-won, closed-lost, new business, a customer, do not contact | `field-meanings.json` | `gw client approve --correct 'fields.closed_won=…'` |
 | What a person approved, when, and their words | `sheet-approvals.jsonl` | `gw client approve` adds a line |
 | The approved customer profile, with its filter, count and date | `icp.json` | `gw client approve --correct 'icp.size=…'`, or `gw client icp <id>` and the `--accept` command it prints |
-| The client's sales reps | `reps/` | `gw client approve --correct 'reps.<owner id>=…'`, `gw client reps` |
+| The client's sales reps | `reps/` | `gw client reps`, or `gw client approve --correct 'reps.<owner id>=…'` for an owner the page names |
 | What a person says only reads | `read-only-functions.json` | `gw client read-only` |
 | Saved audiences, record counts, field ids and types | `workspace.json` | `gw client refresh`; gw only, never by hand |
 | The audience cuts approved plays ran on | `audience-recipes.json` | Gate B; `gw client audience forget` |

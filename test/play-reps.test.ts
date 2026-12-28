@@ -13,7 +13,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
-import { approvalWords, approveWith, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
+import { approvalWords, approveWith, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, reviewGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, nothingHandedOff, keepGraphOut, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -92,7 +92,7 @@ const everything = (at = dir()): string => readdirSync(at, { withFileTypes: true
 // ------------------------------------------------------------------------------------------------------- Gate A
 
 test("Gate A leads with it, and asks once about the owner nobody has identified", () => {
-  expect(lines()[0]).toBe("Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme");
+  expect(lines()[0]).toBe("Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer \"1: hold-their-accounts\"");
   expect(readFileSync(join(dir(), "plan.md"), "utf8").split("## ")[0]).toContain("**Without this, nothing will be handed off:");
   expect(prereqs().decisions.map((d: { id: string }) => d.id)).toEqual([REPS_DECISION]);
   expect(prereqs().decisions[0].question).toBe(`Who is this deal owner? Write a name, a work email and "active", or "left" and who takes over. ${RILEY} (2 won)`);
@@ -131,7 +131,7 @@ test("the person's words never reach the approval, the event log, the feedback o
   expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Riley");
 });
 
-test("an approval refused for a consent it lacks prints a command that keeps what was said about the rep", () => {
+test("an approval refused for a consent it lacks prints a command with the rep in it, and a blank for the address", () => {
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), external: [{ key: "crm.attio", what: "Connect Attio in Clay", neededBy: "build", reason: "connection_missing", connection: "Attio" }] }));
   let said = "";
   try {
@@ -140,7 +140,8 @@ test("an approval refused for a consent it lacks prints a command that keeps wha
     said = (e as Error).message;
   }
   // Nothing was saved, so "use-the-list" alone would approve a list without them.
-  expect(said).toContain(`--comment "1: Riley Novak, ${EMAIL}, active" --ack-todo crm.attio`);
+  expect(said).toContain(`--comment "1: Riley Novak, <the same address>, active" --ack-todo crm.attio`);
+  expect(said).not.toContain(EMAIL);
   expect(said).not.toContain("use-the-list");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect(loadApproval(t.f, REF, "A")).toBeNull();
@@ -149,15 +150,19 @@ test("an approval refused for a consent it lacks prints a command that keeps wha
 test("an answer that can't be used approves nothing and saves nothing", () => {
   for (const [comment, why] of [
     ["1: Riley Novak", "the work email is missing"], ["1: left, Pat Osei takes over", "isn't on the rep list"], [`1: Riley Novak, ${EMAIL} | Pat Osei, pat@acme.example`, "names 2 people"],
-    [`1: Riley Novak, ${EMAIL}; ask riley@home.example too`, "nowhere else in an approval"], [`1: Riley Novak, ${EMAIL}; Riley Novak is great`, "nowhere else in an approval"],
   ] as const) expect(() => approve(comment)).toThrow(why);
+  expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: `1: Riley Novak, ${EMAIL}, active; ask riley@home.example too` })).toThrow("have an email address");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect(loadPlay(t.f, REF).stage).toBe("gate_a");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
 });
 
-test("as recommended holds what the owner has, and asks again next time", async () => {
-  approveRead("1: as recommended");
+test("a play that hands nothing to anyone is approved only by saying so, and the next one asks again", async () => {
+  for (const words of ["1: as recommended", "all as recommended", "yes", "1: yes"]) expect(() => approveRead(words)).toThrow("Without this, nothing will be handed off");
+  expect(() => approveRead("1: use-the-list")).toThrow("acme's rep list hands work to nobody yet");
+  expect(() => approveRead("1: fill-in-the-list")).toThrow("It waits here until that is done");
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  approveRead("1: hold-their-accounts");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect((JSON.parse(readFileSync(join(playDir(t.f, await toGateA(t.f, "p-02")), "prereqs.json"), "utf8")).decisions as unknown[]).length).toBe(1);
 });
@@ -200,7 +205,7 @@ test("what a rep's words are read as is shown before anything is saved, on every
   const plain = () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: typed });
   expect(plain).toThrow(reads);
   // The printed command says all of it, so --as-is can't confirm what was never shown.
-  expect(plain).toThrow(`--comment "1: Sam Idris moved on, ${EMAIL}, active"`);
+  expect(plain).toThrow(`--comment "1: Sam Idris moved on, <the same address>, active"`);
   expect(() => approve(typed)).toThrow(`${reads}. Nothing was approved yet. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   // The popup and the board show the same, and "as is" there is a yes to what was shown.
@@ -230,24 +235,24 @@ test("an answer about an owner the question doesn't name is refused, not saved",
 });
 
 test("picking an option keeps names and addresses out of the approval too, and so does an answer that was set aside", () => {
-  for (const rest of [`ask ${EMAIL} first`, "write to someone@home.example"]) expect(() => approve(`1: hold-their-accounts; ${rest}`)).toThrow("nowhere else in an approval");
+  for (const rest of [`ask ${EMAIL} first`, "write to someone@home.example"]) expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: `1: hold-their-accounts; ${rest}` })).toThrow("has an email address");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   // Typed in the popup, then replaced by an option before approving.
   const first = holdWords(shown(`1: Riley Novak, ${EMAIL}`));
-  const second = approvalWords(t.f, loadPlay(t.f, REF), "A", "1: use-the-list", first);
+  const second = approvalWords(t.f, loadPlay(t.f, REF), "A", "1: hold-their-accounts", first);
   if (!second || !("comment" in second)) throw new Error(JSON.stringify(second));
   const go = approveWith(holdRulings(second, second.before), "approve");
   expect(go.comment).toContain(EMAIL);
   approveShown(t.f, REF, { by: "dana", ...go });
-  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: use-the-list\nTyped at the gate and set aside before approving: an answer about the client's reps, left out here");
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: hold-their-accounts\nTyped at the gate and set aside before approving: an answer about the client's reps, left out here");
   expect(everything()).not.toContain(EMAIL);
   expect(everything()).not.toContain("Riley Novak");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
 });
 
 test("a slash in an answer that was set aside leaves no second name on record", () => {
-  approveRead(`1: use-the-list\nTyped at the gate and set aside before approving: 1: Riley Novak, ${EMAIL} / Sam Idris covers / 2: keep it small`);
-  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: use-the-list\nTyped at the gate and set aside before approving: 2: keep it small / an answer about the client's reps, left out here");
+  approveRead(`1: hold-their-accounts\nTyped at the gate and set aside before approving: 1: Riley Novak, ${EMAIL} / Sam Idris covers / 2: keep it small`);
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: hold-their-accounts\nTyped at the gate and set aside before approving: 2: keep it small / an answer about the client's reps, left out here");
   expect(everything()).not.toContain("Sam Idris");
 });
 
@@ -260,25 +265,29 @@ test("the names Clay has are confirmed at the gate by one answer, and only the o
   expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL}, not known whether they still work there (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
   // Clay says something else by the time they answer: nothing they haven't seen is confirmed.
   found([riley, sam]);
+  reviewGate(t.f, REF, "A");
   const asked = prereqs().decisions;
   found([{ ...riley, email: "someone.else@acme.example" }, sam]);
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: asked }));
-  expect(() => approve("1: accept-the-matches")).toThrow("changed since the plan asked");
+  expect(() => approve("1: accept-the-matches")).toThrow("acme's rep list changed, and with it what Gate A asks");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   found([riley, sam]);
+  expect(() => approve("1: accept-the-matches")).toThrow(`Riley Novak, ${EMAIL}`);
   approveRead("1: accept-the-matches");
   expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.email, r.by])).toEqual([[RILEY, EMAIL, "dana"]]);
   expect(everything()).not.toContain(EMAIL);
 });
 
-test("a client with many owners is asked about the busiest five, and the rest stay held", () => {
+test("a client with many owners is asked about every one of them, the busiest first", () => {
   const owners = Array.from({ length: 8 }, (_, i) => ({ ownerId: `005SIM00000010${i}AAA`, won: 20 - i, open: 0 }));
   const decision = found(owners);
-  expect(decision.owners).toEqual(owners.slice(0, 5).map((o) => o.ownerId));
-  expect(decision.question).toContain("and 3 more, who stay held until the rep list has them");
-  const names = ["Ana", "Ben", "Cleo", "Dev", "Eli"];
+  expect(decision.owners).toEqual(owners.map((o) => o.ownerId));
+  // On every surface, the one that cuts long questions short too.
+  for (const o of owners) for (const text of [decision.question, lines().join("\n"), askLines(gateAList(t.f, loadPlay(t.f, REF))).map((l) => l.text).join("\n")]) expect(text).toContain(o.ownerId);
+  const names = ["Ana", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana"];
   const inOrder = names.map((n) => `${n} Novak, ${n}@acme.example, active`).join(" | ");
   // Who is who by the order alone is shown back first, each with its owner ID.
+  reviewGate(t.f, REF, "A");
   expect(() => approve(`1: ${inOrder}`)).toThrow(`${owners[1]!.ownerId} = Ben Novak, ben@acme.example, active | `);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   approve(`1: ${names.map((n, i) => `${owners[i]!.ownerId} = ${n} Novak, ${n}@acme.example, active`).join(" | ")}`);
@@ -494,6 +503,7 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
   // Words that are names too: nobody can tell for sure, so gw says which it means and stops nothing.
   const GRANT = "005SIM000000004AAA";
   confirm([SAM, "Will, will@acme.example"], [PAT, "May, may@acme.example"], [GRANT, "Grant Thornton, grant@acme.example"]);
+  reviewGate(t.f, REF, "A");
   approve(`1: Riley Novak, ${EMAIL}, active`);
   git("init", "-q", ".");
   olderIgnores();
@@ -793,7 +803,7 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   git("init", "-q", ".");
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);
   const atA = clone();
-  approve("as recommended");
+  approveShown(t.f, REF, { by: "dana" });
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
   // The factory's own rules leave build/notes.md out, so only the reports are named.
@@ -805,7 +815,7 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   expect(stands(t.f)[0]).toBe("document");
   const published = clone();
   for (const f of [atB, approved, published]) expect(existsSync(join(playDir(f, REF), "build", "notes.md"))).toBe(false);
-  decideGate(atA, REF, { gate: "A", decision: "approved", by: "dana", comment: "as recommended", asIs: true });
+  approveShown(atA, REF, { by: "dana" });
   await go(atA);
   for (const f of [atA, atB]) yes(f);
   for (const f of [atA, atB, approved, published, t.f]) {
@@ -821,8 +831,8 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
 test("a list from an earlier gw gives up the files a play needs, and loses no line that may be the person's", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
-  olderIgnores();
   await toGateB();
+  olderIgnores();
   git("init", "-q", ".");
   const put = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); };
   const list = () => readFileSync(join(dir(), ".gitignore"), "utf8");
@@ -958,7 +968,9 @@ test("what the person or the engine wrote names whom it likes: the play gets to 
   mkdirSync(join(at, "test-rows"), { recursive: true });
   writeFileSync(join(at, "test-rows", "closed-won.csv"), rows);
   decideGate(t.f, ref, { gate: "A", decision: "approved", by: EMAIL, comment: `1: Riley Novak, ${EMAIL}, active`, asIs: true });
-  recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL });
+  // The value is typed too, so a rep's address is saved only with the person's yes to it.
+  expect(() => recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL })).toThrow("has an email address");
+  recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL, vouched: { address: [EMAIL] } });
   const built = await go();
   expect([built.stage, built.statusMessage && built.status, built.attempts.at(-1)!.errors ?? []]).toEqual(["gate_b", "gate", []]);
   decideShown(t.f, ref, { gate: "B", decision: "approved", by: EMAIL, ackNoStandards: true });
@@ -983,30 +995,30 @@ test("which files stay out of git: only what the agent just wrote, whatever it d
   const put = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); };
   const agent = (write: () => void, from?: number) => { const before = beforeRun(dir()); write(); keepRepsOut(t.f, play, before, from); return keptOutOfGit(dir()).sort(); };
   put("notes/mine.md", EMAIL);
-  put(".gitignore", "/scratch/\n!/build/a.json\n");
-  expect(agent(() => put("build/a.json", EMAIL))).toEqual(["build/a.json"]);
+  put(".gitignore", "/scratch/\n!/notes/a.json\n");
+  expect(agent(() => put("notes/a.json", EMAIL))).toEqual(["notes/a.json"]);
   git("init", "-q", ".");
-  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/build", "plays/acme/p-01/notes")).toBe("?? plays/acme/p-01/notes/mine.md\n");
-  expect(readFileSync(join(dir(), ".gitignore"), "utf8")).toStartWith("/scratch/\n!/build/a.json\n# Files gw keeps out");
+  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/notes")).toBe("?? plays/acme/p-01/notes/mine.md\n");
+  expect(readFileSync(join(dir(), ".gitignore"), "utf8")).toStartWith("/scratch/\n!/notes/a.json\n# Files gw keeps out");
   // The same bounds as before: whole words, an owner ID nearby, and nothing the idea says itself.
-  const x = (text: string) => agent(() => put("build/x.md", text)).includes("build/x.md");
+  const x = (text: string) => agent(() => put("notes/x.md", text)).includes("notes/x.md");
   expect(x(`id,to\n1,${EMAIL.toUpperCase()}\n`)).toBe(true);
   expect(x(JSON.stringify([{ owner: RILEY.slice(0, 15), rep: "riley novak" }]))).toBe(true);
   for (const text of ["Routes Riley Novak's accounts", `Riley Novak covers for ${PAT}`, `Riley Novak${" x".repeat(300)} ${RILEY}`]) expect([text, x(text)]).toEqual([text, false]);
   // An agent can't take one off, by the line, the file or a link in its place, without writing the file itself.
-  expect(agent(() => rmSync(join(dir(), ".gitignore")))).toEqual(["build/a.json"]);
-  expect(agent(() => { rmSync(join(dir(), ".gitignore")); symlinkSync(join(t.f.root, "factory.yaml"), join(dir(), ".gitignore")); })).toEqual(["build/a.json"]);
-  expect(readFileSync(join(t.f.root, "factory.yaml"), "utf8")).not.toContain("build/a.json");
+  expect(agent(() => rmSync(join(dir(), ".gitignore")))).toEqual(["notes/a.json"]);
+  expect(agent(() => { rmSync(join(dir(), ".gitignore")); symlinkSync(join(t.f.root, "factory.yaml"), join(dir(), ".gitignore")); })).toEqual(["notes/a.json"]);
+  expect(readFileSync(join(t.f.root, "factory.yaml"), "utf8")).not.toContain("notes/a.json");
   // A run that was killed: what it left is looked at after the next one.
   const since = Date.now() - 1000;
-  put("build/left.json", EMAIL);
-  expect(agent(() => {}, since)).toContain("build/left.json");
+  put("notes/left.json", EMAIL);
+  expect(agent(() => {}, since)).toContain("notes/left.json");
   // The log is committed, so it names the files and nobody.
-  expect(everything().includes("Greenware keeps build/a.json out of git: it names the client's reps")).toBe(true);
+  expect(everything().includes("Greenware keeps notes/a.json out of git: it names the client's reps")).toBe(true);
   expect(readFileSync(join(dir(), "events.jsonl"), "utf8")).not.toContain(EMAIL);
   // With no list on this computer there is nothing to look for, and nothing stops.
   rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
-  expect(agent(() => put("build/b.json", EMAIL))).not.toContain("build/b.json");
+  expect(agent(() => put("notes/b.json", EMAIL))).not.toContain("notes/b.json");
 });
 
 test("on another computer, without the list, nothing is built or published for nobody, and it says how to get the list", async () => {
@@ -1135,10 +1147,10 @@ test("whatever a step, a rep, a field or a rule is called, each command gw print
 test("Gate A shows each person Clay names for one owner, and approving as recommended picks none", () => {
   const says = [{ name: "Riley Novak", email: EMAIL, won: 9, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: 0, open: 1 }];
   const decision = found([{ ownerId: RILEY, won: 9, open: 1, says }]);
-  expect(decision.recommended).toBe("hold-their-accounts");
+  expect(decision.recommended).toBeUndefined();
   expect(JSON.stringify(decision)).not.toContain("Riley Novak");
   expect(lines()).toContain(`Clay names 2 people for owner ${RILEY}: Riley Novak, ${EMAIL} (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is`);
-  approveRead("1: as recommended");
+  approveRead("1: hold-their-accounts");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
 });
 
@@ -1147,7 +1159,7 @@ test("Gate B says how many rows go to whom, and why the others are held", async 
   process.env.TEST_OWNERS = JSON.stringify({ "northwind.example": PAT, "globex.example": SAM });
   confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
   confirm([PAT, "left, Riley Novak takes over"]);
-  approve("1: as recommended");
+  approveShown(t.f, REF, { by: "dana" });
   const built = await toGateB();
   expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 1 to Riley Novak (owner ${RILEY}). The others: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme`);
 });
@@ -1156,7 +1168,7 @@ test("when nobody gets anything, Gate B leads with it; and it never claims what 
   // Simulated Salesforce has this owner as inactive. The list was told otherwise.
   process.env.TEST_OWNER = SAM;
   confirm([SAM, "Sam Idris, sam@acme.example"]);
-  approveRead("1: as recommended");
+  approveRead("1: hold-their-accounts");
   const built = await toGateB();
   const none = `Nobody gets any of the 3 real rows tested (3: the CRM says the rep isn't active), so no check shows that a rep gets anything. To test rows whose owner is on the rep list: gw reject acme/p-01 --gate B --to verify --comment "run rows whose owner is on the rep list"`;
   // Right after what was confirmed on real records.
@@ -1178,7 +1190,7 @@ test("a record an older gw wrote, a damaged one or none: Gate B says it can't te
   process.env.TEST_OWNERS = JSON.stringify({ "northwind.example": PAT, "globex.example": SAM });
   confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
   confirm([PAT, "left, Riley Novak takes over"]);
-  approve("1: as recommended");
+  approveRead("go");
   const built = await toGateB();
   const { snapshotId } = snapshotOf(t.f, REF)!;
   const events = join(dir(), "events.jsonl");
@@ -1226,7 +1238,7 @@ test("a rep, a takeover or only a name corrected after Build blocks publishing, 
   process.env.TEST_OWNER = SAM;
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);
   confirm([SAM, "left, Riley Novak takes over"]);
-  approve("1: as recommended");
+  approveShown(t.f, REF, { by: "dana" });
   const built = await toGateB();
   expect(draftDrift(t.f, REF, "human")).toEqual([]);
   const blocks = (says: string) => {

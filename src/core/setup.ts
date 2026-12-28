@@ -13,6 +13,7 @@ import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readFile, readJson, sha256, StepNeeded, zodIssues } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { addressRule, refuseAddresses } from "./kept-addresses.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { audienceReach } from "./live-lists.ts";
@@ -24,7 +25,7 @@ import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
 import { type GivenValue, seenInDraft } from "./draft-values.ts";
-import { type GateDecision, loadApproval, stillShown } from "./gates.ts";
+import { type GateDecision, loadApproval, reasonOnRecord, stillShown } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { printable } from "./printable.ts";
@@ -642,6 +643,9 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   if (todo && opts.value != null && bringsOf(todo) === "secret") {
     throw new FactoryError(`${key} asks for a secret, and gw keeps none: ${SECRET_PLACE}. Nothing was recorded. Once it is in Clay: ${again}`);
   }
+  // It goes into setup.json and the play's history. A value may well be an address, so one yes keeps it.
+  refuseSecrets(opts.value, "--value", opts.vouched);
+  refuseAddresses(f, play, addressRule(f, play), [opts.value], { nothing: `${key} wasn't recorded`, again: `${again} --value "<the same value>"`, vouched: opts.vouched });
   return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue || (answered && !!before.noValue) });
 }
 
@@ -745,6 +749,8 @@ export interface ApprovalStep {
   word: string | null;
   /** The reason gw writes itself, naming exactly what is accepted: typing accept gives it. */
   ready?: string;
+  /** What to say of an email address in a reason of their own, where one is asked about before it is saved. */
+  address?: (words: string) => string | null;
   /** What it adds to the approval. */
   gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
 }
@@ -1209,7 +1215,7 @@ export function applySetup(
     const stuck = undoAudienceUpdates();
     if (!created.length && !stuck) throw e;
     const why = e instanceof Error ? e.message : String(e);
-    if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
+    if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: reasonOnRecord(why) } }, "gate_a");
     const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
     const whole = `${why}${left}${stuck ? ` ${stuck}` : ""}`;
     if (e instanceof ListChanged) throw new ListChanged(e.why, whole, e.command);

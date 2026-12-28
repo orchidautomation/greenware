@@ -122,6 +122,8 @@ export interface ClientPart {
   collect(f: Factory, client: ClientConfig): Promise<Unread[]>;
   /** It needs nothing that another part reads or saves, so it is read beside the others, and a correction to one of them doesn't read it again. */
   alone?: true;
+  /** When it was last read whole, for a part that is also read elsewhere (`gw client reps`, Plan): what an earlier read for the page couldn't give is out of date then. */
+  readAt?(f: Factory, clientId: string): string | null;
   /** Null until something was collected. */
   section(f: Factory, clientId: string): SheetSection | null;
   /**

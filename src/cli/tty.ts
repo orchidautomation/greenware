@@ -7,6 +7,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, openSync, readSync } from "node:fs";
+import { hear } from "../core/addresses.ts";
 import type { Asker } from "../herdr/interactive.ts";
 
 /**
@@ -49,6 +50,15 @@ const DRAIN_MAX_MS = 2_000;
 /** How long nothing counts after an Enter that wasn't sent. */
 const HELD_MS = 500;
 
+/** What a person answers at a terminal: an address in it is judged before any file holds it (addresses.ts). */
+async function heard(answer: string | null): Promise<string | null> {
+  if (answer && /[@＠﹫]/.test(answer)) {
+    await import("../core/kept-addresses.ts");
+    hear(answer);
+  }
+  return answer;
+}
+
 export function ttyAsker(): TtyAsker {
   let fd: number;
   try {
@@ -88,7 +98,7 @@ class Terminal implements TtyAsker {
       const answer = await this.answer(line, opts);
       const left = this.drain(DRAIN_MS);
       if (answer !== null && (left.includes("\n") || left.includes("\r"))) process.stdout.write("  (only the first line was read)\n");
-      return answer;
+      return heard(answer);
     } finally {
       if (marks) process.stdout.write(PASTES.off);
       this.restore();
@@ -369,8 +379,8 @@ function stdinAsker(): TtyAsker {
           }
         }
         // A pipe may end without a line end. A terminal that ends was closed on a half-typed line.
-        if (n === 0) return bytes.length && !process.stdin.isTTY ? Buffer.from(bytes).toString("utf8") : null;
-        if (one[0] === 0x0a) return Buffer.from(bytes).toString("utf8").replace(/\r$/, "");
+        if (n === 0) return heard(bytes.length && !process.stdin.isTTY ? Buffer.from(bytes).toString("utf8") : null);
+        if (one[0] === 0x0a) return heard(Buffer.from(bytes).toString("utf8").replace(/\r$/, ""));
         bytes.push(one[0]!);
       }
     },

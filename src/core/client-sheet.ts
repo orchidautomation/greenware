@@ -14,6 +14,7 @@ import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
 import { appendJsonl, closest, nowIso, removeFile, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical, fingerprintOf, withKeyOf } from "./integrity.ts";
 import { ICP_STANDARD } from "./icp.ts";
+import { AddressError, addressesIn, refuseClientAddresses } from "./kept-addresses.ts";
 import { bootId, hostName, procStartTime, sameProcess } from "./lease.ts";
 import { listPlays, refString } from "./play.ts";
 import { readingPart } from "./reading-progress.ts";
@@ -165,6 +166,18 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
   await Promise.all([inTurn(), ...parts.filter((x) => x.alone).map(read)]);
 }
 
+/** What the page's own last read of a part couldn't give, or without that when the part was read whole since. */
+function readSince<T extends { at: string; good?: string; problems: string[]; lasting?: string[]; stopped?: string }>(f: Factory, clientId: string, part: ClientPart, last: T | undefined): T | undefined {
+  if (!last || !part.readAt || (!last.problems.length && !last.lasting?.length && !last.stopped)) return last;
+  let at: string | null;
+  try {
+    at = part.readAt(f, clientId);
+  } catch {
+    return last; // its section says why its file can't be read
+  }
+  return at && Date.parse(at) > Date.parse(last.at) ? { ...last, at, good: undefined, problems: [], lasting: undefined, stopped: undefined } : last;
+}
+
 /** A part names what it couldn't read ("the deals fields"), or says it in a sentence of its own. */
 const unreadWhy = (problems: readonly string[], lasting: readonly string[] = []): string => {
   const [told, named] = [[...problems.filter((x) => /^\p{Lu}/u.test(x)), ...lasting], problems.filter((x) => !/^\p{Lu}/u.test(x))];
@@ -179,7 +192,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
   const unread: SheetGap[] = [];
   for (const part of parts) {
     const title = PART_NAMES[part.id];
-    const last = read[part.id];
+    const last = readSince(f, clientId, part, read[part.id]);
     const failed = last?.stopped ? `couldn't read it: ${last.stopped}` : last?.problems.length || last?.lasting?.length ? unreadWhy(last.problems, last.lasting) : "";
     let section: SheetSection | null = null;
     let broken = "";
@@ -228,7 +241,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     gaps,
     unread,
     hash: sha256([canonical([sections.map((s) => [s.id, s.title, s.facts.map(({ asOf, ...x }) => x)]), gaps, unread])]).slice(0, 12),
-    readAt: Object.fromEntries(parts.flatMap((p) => { const at = p.id === "rules" ? undefined : goodAt(read[p.id]); return at ? [[p.id, at]] : []; })),
+    readAt: Object.fromEntries(parts.flatMap((p) => { const at = p.id === "rules" ? undefined : goodAt(readSince(f, clientId, p, read[p.id])); return at ? [[p.id, at]] : []; })),
     approved: last ? { at: last.at, by: last.by, current: !sinceApproval(f, last, sections, parts).length } : null,
     interrupted: interruptedApproval(f, clientId, last?.at),
   };
@@ -412,6 +425,12 @@ export class UnansweredError extends FactoryError {}
 
 /** A correction gw couldn't take. Nothing was saved, and the command that sends the words again is the caller's to print. */
 export class CorrectionError extends FactoryError {}
+/** Refused for an address only a person can keep, and not on this page: no command that sends the words again repeats it. */
+export class AddressLineError extends CorrectionError {
+  constructor(message: string, readonly addresses: readonly string[]) {
+    super(message);
+  }
+}
 
 /** `fields.closed_won=Closed Won, Signed` as its fact and the words, by section. The key may drop its section when only one fact has it. */
 export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): Map<string, { section: SheetSection["id"]; key: string; text: string }> {
@@ -575,13 +594,41 @@ export function notReadWhole(f: Factory, clientId: string, parts: readonly Clien
   const read = lastRead(f, clientId);
   return parts.filter((p) => read[p.id]?.stopped || read[p.id]?.problems.length).map((p) => PART_NAMES[p.id]);
 }
+const lineNamed = (correction: string): string => (/^\s*([^\s=:]+)/.exec(correction)?.[1] ?? "").toLowerCase();
+/**
+ * An address in a line's correction that a person has to be asked about. The page's yes is to the page, so it can't also
+ * be the word that an address belongs in git: the command that asks for that is named, for the lines that have one.
+ */
+function refuseLineAddress(f: Factory, clientId: string, line: string, text: string): void {
+  const key = line.replace(/^rules\./, "");
+  const command = key.startsWith("decision.") ? `gw client decide ${clientId} ${key.slice("decision.".length)} "<the same words>"` : /^[a-z][\w-]*\.[\w.-]+$/.test(key) && (key !== line || !/^(?:fields|icp|audiences|reps)\./.test(line)) ? `gw client standard ${clientId} ${key} --rule "<the same words>"` : null;
+  try {
+    refuseClientAddresses(f, clientId, [text], { nothing: "", again: command ?? "" });
+  } catch (e) {
+    if (!(e instanceof AddressError)) throw e;
+    // Said after "Nothing was saved:" or "Not taken:", so without that sentence of its own.
+    const why = e.why.replace(/^.*?and nothing was saved: /, "");
+    throw new AddressLineError(command ? `${why}${e.message.slice(e.why.length)}` : `${why} ${e.onList} On the page, write the line without the address.`, e.lines.flatMap(addressesIn));
+  }
+}
+/** The same before anything else is done with the corrections: what gw prints next may hold them again. A private part's lines, and one whose name alone doesn't say whose it is, are read with the page. */
+export function refuseLineAddresses(f: Factory, clientId: string, typed: readonly string[], parts: readonly ClientPart[] = clientParts()): void {
+  for (const text of typed) {
+    const line = lineNamed(text);
+    if (line.includes(".") && !parts.some((p) => p.private && line.startsWith(`${p.id}.`))) refuseLineAddress(f, clientId, line, text);
+  }
+}
 /** The files a yes writes are committed, all but a private part's: a client's rep has a work email. */
 function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed: readonly string[], parts: readonly ClientPart[]): void {
   const { domain } = loadClient(f, clientId);
   const mine = new Set(sheet.sections.filter((s) => parts.some((p) => p.id === s.id && p.private)).flatMap((s) => s.facts.flatMap((x) => [`${s.id}.${x.key}`.toLowerCase(), x.key.toLowerCase()])));
   for (const text of typed) {
-    const line = (/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase();
+    const line = lineNamed(text);
     if (mine.has(line)) continue;
+    // An owner the page has no line for: said before the address is asked about, because no yes would put them here.
+    const [address] = line.startsWith("reps.") ? [...addressesIn(text), ...contactDetails(text, domain ? [domain] : [])] : [];
+    if (address) throw new AddressLineError(`The page has no line "${/^\s*([^\s=:]+)/.exec(text)![1]}" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps ${clientId}`, addressesIn(text));
+    refuseLineAddress(f, clientId, line, text);
     // A rule holds no address at all; a decision or a value may be about the client's own domain.
     const [email] = /^(?:rules\.)?decision\.|^fields\./.test(line) ? [] : emailsIn(text);
     if (email) throw new CorrectionError(noEmail(clientId, email));

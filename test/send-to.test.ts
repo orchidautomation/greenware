@@ -134,7 +134,7 @@ test("any other step is shown with what it uses, and the record's owner in it is
   // Who a table function or an agent writes to isn't in the step.
   expect(shown(step({ d: pin("own", "$.domain") }, { tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{d}}") } }] }), "a system: the notify table")).toEqual({ says: "a system: the notify table", uses: ['`domain` = `$.domain` of "Find the account"'], blind: "who" });
   expect(shown(node("x", "agent", "x", [into("live", "live")], { d: pin("own", "$.domain") }, { agentPrompt: "Research {{d}}", agentClaygentId: "c_account", agentType: "account" }), "nobody").blind).toBe("who");
-  expect(shown(step({}, { repTask: { taskType: "call", assignee: { type: "user", userId: "42" } } }), "a Clay user")).toEqual({ says: "a Clay user", uses: ["the Clay user 42"], task: true });
+  expect(shown(step({}, { repTask: { taskType: "call", assignee: { type: "user", userId: "42" } } }), "a Clay user")).toEqual({ says: "a Clay user", uses: ["the Clay user 42"], task: true, assignee: { by: "fixed", value: "42" } });
 });
 
 test("a new Salesforce record has an owner, whatever its type, or the plan says whose it becomes", () => {
@@ -287,11 +287,11 @@ test("whatever a step is and the plan says of it, the line names who really gets
     if (!line!.tone) expect([at, line!.text.includes(real), real]).toEqual([at, true, REAL]);
     if (kind === "agent" && gets !== "nobody") expect([at, line!.text]).toEqual([at, expect.stringContaining("Greenware can't see who")]);
     // A rep task isn't "a system", and nobody looked its person up in the rep list.
-    if (kind === "rep task" && gets && !gets.startsWith("fixed")) expect([at, line!.tone, line!.text]).toEqual([at, "warn", expect.stringContaining("x → a Clay user, not checked against your rep list")]);
+    if (kind === "rep task" && gets && !gets.startsWith("fixed")) expect([at, line!.tone, line!.text]).toEqual([at, "warn", real === REAL ? `x → always the same person, whatever the record: the Clay user ${REAL}.` : "x → Greenware can't tell from the draft who gets it."]);
     if (real !== REAL) expect([at, line!.tone]).toEqual([at, "warn"]);
     // Gate A said the same, before there was anything to use.
     const [planned] = linesOf([{ step: "x", says: gets || null, ...(built!.task ? { task: true as const } : {}) }]);
-    if (gets && gets !== "rep" && gets !== "nobody") expect(line!.text).toStartWith(planned!.text.split(". ")[0]!);
+    if (gets && gets !== "rep" && gets !== "nobody" && (kind !== "rep task" || gets.startsWith("fixed"))) expect(line!.text).toStartWith(planned!.text.split(". ")[0]!);
     told.push(at + line!.text);
   }
   expect(told.length).toBeGreaterThan(100);
@@ -301,7 +301,7 @@ test("a rep task goes to a Clay user: one the plan names, or one nobody checked"
   const to = (assignee: object, gets: string) => sent([...base(), good(), { ...step({}, { repTask: { taskType: "call", assignee } }), id: "x", name: "x" }], { x: gets });
   const line = (assignee: object, gets: string) => { const { sends, errors } = to(assignee, gets); expect(errors).toEqual([]); const built = sends.find((x) => x.step === "x")!; return linesOf([{ ...built, built }])[0]!.text; };
   const one = { type: "user", userId: "42" };
-  expect(line(one, "a Clay user")).toBe("x → a Clay user, not checked against your rep list, the Clay user 42. Check in Clay who that is: the confirmed list holds CRM owners.");
+  expect(line(one, "a Clay user")).toBe("x → always the same person, whatever the record: the Clay user 42.");
   expect(line(one, "fixed: 42")).toBe("x → fixed: 42, the Clay user 42.");
   expect(line(one, "fixed: Dana Lee")).toBe("x → fixed: Dana Lee, the Clay user 42. Greenware can't tell whether that is the person the plan names.");
   expect(to({ type: "input" }, "fixed: Dana Lee").errors.join()).toContain("gives its rep task to a Clay user who changes from row to row, and the plan says fixed: Dana Lee");
@@ -310,6 +310,57 @@ test("a rep task goes to a Clay user: one the plan names, or one nobody checked"
   // A step that turns out to send nothing, though the plan names somebody.
   const built = sent([...base(), good(), node("x", "code", "x", [into("live", "live")], {}, { code: "x" })], { x: "a system: HubSpot" }).sends.find((x) => x.step === "x")!;
   expect(linesOf([{ ...built, built }])).toEqual([{ text: "x → a system: HubSpot, says the plan. As built, it sends nothing outside Clay." }]);
+});
+
+test("a rep task has one fixed user only by one plain value: a template, or two inputs that could differ, can't be told", () => {
+  const goes = (repAssignee: object, props: Json = {}): [ReturnType<typeof sent>["sends"][number]["assignee"], string] => {
+    const { sends, errors } = sent([...base(), good(), { ...step(props, { repTask: { taskType: "call", assignee: repAssignee } }), id: "x", name: "x" }], { x: "a Clay user" });
+    expect(errors).toEqual([]);
+    const built = sends.find((x) => x.step === "x")!;
+    return [built.assignee, linesOf([{ ...built, built }])[0]!.text];
+  };
+  const can = "x → Greenware can't tell from the draft who gets it.";
+  const always = (id: string): ReturnType<typeof goes> => [{ by: "fixed", value: id }, `x → always the same person, whatever the record: the Clay user ${id}.`];
+  const input = { type: "input" };
+  // The settings of the task itself.
+  expect(goes({ type: "user", userId: "42" })).toEqual(always("42"));
+  for (const userId of ["{{who}}", " {{ who }} ", "user-{{who}}", "${who}"]) expect(goes({ type: "user", userId })).toEqual([{ by: "unknown" }, can]);
+  // Its two inputs: one, both the same, both different, and one of them different by row.
+  const [a, b] = [node("fa", "code", "A", [into("live", "live")], {}, { code: 'def handler(context):\n    return {"id": "0051"}' }), node("fb", "code", "B", [into("live", "live")], {}, { code: 'def handler(context):\n    return {"id": "0052"}' })];
+  const two = (props: Json) => {
+    const { sends } = sent([...base(), good(), a, b, { ...step(props, { repTask: { taskType: "call", assignee: input } }), id: "x", name: "x" }], { x: "a Clay user" });
+    return sends.find((x) => x.step === "x")!.assignee;
+  };
+  expect(two({ assigneeId: pin("fa", "$.id") })).toEqual({ by: "fixed", value: "0051" });
+  expect(two({ assignee: pin("fa", "$.id"), assigneeId: pin("fa", "$.id") })).toEqual({ by: "fixed", value: "0051" });
+  expect(two({ assignee: pin("fa", "$.id"), assigneeId: pin("fb", "$.id") })).toEqual({ by: "unknown" });
+  for (const [x, y] of [["assignee", "assigneeId"], ["assigneeId", "assignee"]] as const) {
+    expect([x, two({ [x]: pin("fa", "$.id"), [y]: pin("own", "$.records[0].OwnerId") })]).toEqual([x, { by: "unknown" }]);
+    expect([x, two({ [x]: pin("own", "$.records[0].OwnerId"), [y]: pin("who", "$.send_to") })]).toEqual([x, { by: "unknown" }]);
+  }
+  expect(two({ assignee: pin("own", "$.records[0].OwnerId"), assigneeId: pin("own", "$.records[0].OwnerId") })).toMatchObject({ by: "owner" });
+});
+
+test("whom a rep task goes to is what the draft can be seen to do, and a name shows nothing", () => {
+  const assignee = (from: Json, ...before: Json[]) => sent([...base(), good(), ...before, { ...step({ assignee: from }, { repTask: { taskType: "call", assignee: { type: "input" } } }), id: "x", name: "x" }], { x: "a Clay user" }).sends.find((x) => x.step === "x")!.assignee;
+  const code = (body: string, props: object) => node("c", "code", "Pick one", [into("live", "live")], props, { code: `def handler(context):\n${body}` });
+  const record = { r: pin("own", "$.records[0].OwnerId"), d: pin("own", "$.domain") };
+  const from = (body: string) => assignee(pin("c", "$.owner_id"), code(body, record));
+  const owner = (name: string, what = "id") => ({ by: "owner", step: name, what }) as ReturnType<typeof assignee>;
+  // Straight from a step that reads the CRM's owner, by its ID or address, or through code that hands on or reads that very field.
+  expect(assignee(pin("own", "$.records[0].OwnerId"))).toEqual(owner("Find the account"));
+  expect(assignee(pin("own", "$.records[0].Owner.Email"))).toEqual(owner("Find the account", "address"));
+  // The value the rep list's step is given as the owner, from a step whose query names the field.
+  expect(assignee(pin("own", "$.owner_id"))).toEqual(owner("Find the account"));
+  expect(from('    return {"owner_id": context.get_input("r") or ""}')).toEqual(owner("Pick one"));
+  expect(from('    return {"owner_id": context.get_input("row")["OwnerId"]}')).toEqual(owner("Pick one"));
+  // The list's own answer.
+  expect(assignee(pin("who", "$.send_to_email"))).toEqual({ by: "list", what: "address" });
+  // The same person every time, however it is written.
+  expect(from('    return {"owner_id": "0051"}')).toEqual({ by: "fixed", value: "0051" });
+  // Anything else: a name, another field, a choice made in code, something that isn't there, or whom the list's step replaced.
+  for (const body of ['    return {"owner_id": context.get_input("d")}', '    return {"owner_id": {}.get(context.get_input("d"), "0051")}', '    if context.get_input("d"):\n        return {"owner_id": "0051"}\n    return {"owner_id": context.get_input("r")}', '    # context.get_input("row")["OwnerId"]\n    return {"owner_id": pick()}']) expect([body, from(body)]).toEqual([body, { by: "unknown" }]);
+  for (const [at, path] of [["own", "$.account_owner"], ["own", "$"], ["who", "$.took_over_from"], ["gone", "$.OwnerId"]] as const) expect([path, assignee(pin(at, path))]).toEqual([path, { by: "unknown" }]);
 });
 
 const mail = (props: object, config: object) => step(props, act("send-email", config, "mail"));

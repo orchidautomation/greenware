@@ -293,7 +293,7 @@ describe("setup's review step", () => {
     const all = JSON.parse(files()["standards.json"]!).standards.map((s: { key: string; rule: string }) => `${s.key}: ${s.rule}`);
     // What Clay says of its customers is a question, so the yes saves that it isn't known yet.
     expect(all).toEqual(["customer.definition: Active subscription", expect.stringMatching(/^icp\.company\.default: Not known yet: /), "persona.default: CFO"]);
-    expect(log.join("\n")).toContain("Not taken: Owner 005SIM000000001AAA: the work email is");
+    expect(log.join("\n")).toContain("Not taken: no question is open");
   });
 
   test("stopping saves nothing and gives the typed words back in the command", async () => {

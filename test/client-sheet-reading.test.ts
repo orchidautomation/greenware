@@ -4,7 +4,7 @@
  * the yes.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approve, readThrough, reviewSheet, sheetLines, sinceLines } from "../src/cli/client-sheet.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -41,7 +41,8 @@ test("a refresh says a new owner is a guess, with why, and never as if somebody 
   const { sheet: now, changes } = await refreshSheet(t.f, "acme", reps());
   const said = flat(sinceLines(now, changes!, 80));
   expect(said).toContain("reps.own2 was: nothing now: own2 is Sam Idris, sam@acme.example, not known whether they still work there guess: Clay's users; 2 won and 1 open deal");
-  expect(said).toMatch(/reps\.own3 was: nothing now: own3 isn't on the list, so what they own is held asked: .*3 won and 1 open deal Who is owner own3\?/);
+  expect(said).toContain("reps.unnamed was: nothing now: 1 owner has no name yet. What this owner has stays held until somebody names them.");
+  expect(said).toContain("own3 (3 won and 1 open deal)");
   // The same where a yes finds that the page has changed.
   const old = await approve(t.f, "acme", { expect: "000000000000", corrections: [], parts: reps(), width: 80 });
   expect(old.outcome.kind).toBe("changed");
@@ -93,13 +94,16 @@ async function setup(answers: Array<string | null>, rows: number | null = 24) {
 }
 
 test("40 reps: setup stops at each screenful, asks first, and says beside the prompt what is still open and held", async () => {
+  // Twelve who left with nobody to take over are questions.
+  const gone = [...Array(40)].flatMap((_, i) => (i % 10 < 3 ? [`own${i + 1}`] : []));
+  saveReps(t.f, "acme", gone.map((id) => readRep(id, "left, nobody takes over")), "sam");
   found([...Array(40)].map((_, i) => (i % 10 < 3 ? owner(i + 1) : known(i + 1))));
   const early = await setup([""]);
   // One Enter used to approve all of it.
-  expect([early.approved, loadReps(t.f, "acme").reps.length]).toEqual([false, 0]);
+  expect([early.approved, loadReps(t.f, "acme").reps.length]).toEqual([false, 12]);
   const all = await setup([...Array(40)].map(() => ""));
   expect(all.approved).toBe(true);
-  expect(loadReps(t.f, "acme").reps).toHaveLength(28);
+  expect(loadReps(t.f, "acme").reps).toHaveLength(40);
   const last = all.asked.at(-1)!;
   expect(all.asked.slice(0, -1).every((x) => /^\d+ of \d+ lines shown · Enter for more, n to stop, or fix a line › $/.test(x.q) && x.since.length <= 20)).toBe(true);
   expect(all.asked[0]!.since.join("\n")).toContain("12 questions first");
@@ -123,11 +127,28 @@ test("an owner Clay names two ways: the page shows both and recommends neither, 
   expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own2"]);
   // More deals make no other question, though another rep changed too; another person on it does.
   const since = async (...owners: FoundOwner[]) => { found(owners); return (await refreshSheet(t.f, "acme", reps())).changes!.map((c) => c.key); };
-  expect(await since(disputed(1, 12), known(2), owner(3))).toEqual(["reps.own3"]);
+  expect(await since(disputed(1, 12), known(2), owner(3))).toEqual(["reps.unnamed"]);
   expect(await since(disputed(1, 9, "Sam Idris"), known(2))).toEqual(["reps.own1"]);
   // The number of a person picks them, in full.
   expect(yes("reps.own1=2").kind).toBe("approved");
   expect(loadReps(t.f, "acme").reps.find((r) => r.ownerId === "own1")).toMatchObject({ name: "Sam Idris", email: "pat@acme.example", status: "active" });
+});
+
+test("sixty owners without a name are one line of the page: no question, no gap, and nobody recorded as anything", async () => {
+  found([...Array(60)].map((_, i) => owner(i + 1)));
+  const page = sheet();
+  expect(page.sections[0]!.facts).toHaveLength(1);
+  const { approved, log } = await setup([...Array(9)].map(() => ""));
+  const at = log.findIndex((l) => l.includes("Sales reps"));
+  const lines = log.slice(at, log.findIndex((l, i) => i > at && !l.trim()));
+  expect(lines.length).toBeLessThan(9);
+  expect(flat(lines)).toContain("60 owners have no name yet. What these owners have stays held until somebody names them. Nothing waits for that until a play sends work to one of them: its Gate A asks then. To name them now: gw client reps acme");
+  expect(flat(log)).not.toMatch(/questions? (?:first|still open)|[1-9]\d* gap/);
+  expect(approved).toBe(true);
+  expect(loadReps(t.f, "acme").reps).toEqual([]);
+  expect(() => yes("reps.own1=Sam Idris, sam@acme.example, active")).toThrow('The page has no line "reps.own1" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps acme');
+  // The page that was approved keeps no word about each of them either.
+  expect(readdirSync(clientDir(t.f, "acme"), { recursive: true }).filter((x) => !String(x).startsWith("reps") && statSync(join(clientDir(t.f, "acme"), String(x))).isFile() && /hold for now/.test(readFileSync(join(clientDir(t.f, "acme"), String(x)), "utf8")))).toEqual([]);
 });
 
 test("a confirmed rep Clay now calls someone else waits for a decision, and isn't counted among the held", () => {
@@ -135,13 +156,13 @@ test("a confirmed rep Clay now calls someone else waits for a decision, and isn'
   found([owner(1, { says: [{ name: "Pat Osei", email: "pat@acme.example", won: 1, open: 1 }] }), owner(2)]);
   const page = flat(sheetLines(t.f, sheet(), 80));
   expect(page).toContain("Riley Novak keeps getting this work until you choose");
-  expect(page).toContain("2 questions still open. What 1 owner owns stays held until you say who that is. 1 owner waits for your decision: the rep who has the work now keeps it until you choose.");
+  expect(page).toContain("1 question still open. 1 owner waits for your decision: the rep who has the work now keeps it until you choose.");
   const o = yes();
   expect(o).toMatchObject({ kind: "approved", sheet: { approved: { current: true } } });
   expect(loadReps(t.f, "acme").reps).toMatchObject([{ name: "Riley Novak", by: "sam" }]);
   // Someone who left with nobody to take over gets nothing meanwhile, whatever Clay calls them.
   saveReps(t.f, "acme", [readRep("own1", "left, nobody takes over")], "sam");
-  expect(flat(sheetLines(t.f, sheet(), 80))).toMatch(/What 2 owners own stays held until you say who they are\. (?!.*waits for your decision)/);
+  expect(flat(sheetLines(t.f, sheet(), 80))).toMatch(/What 1 owner owns stays held until you say who that is\. (?!.*waits for your decision)/);
 });
 
 test("keeping a rep settles only what the page showed: a code from before Clay said more no longer fits, and the yes says what it settled", async () => {

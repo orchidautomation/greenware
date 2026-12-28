@@ -116,6 +116,21 @@ test("live when Publish looks: gw show and ops.md say it at once, until a check 
   expect(nextStep(w.f, w.play).reason).not.toContain("source workflow");
 });
 
+test("a rep's name typed in the source workflow in Clay is in gw check, not in what git takes", async () => {
+  const w = await published("function", (x) => {
+    x.publish();
+    x.state((s) => {
+      s.workflows[x.wf].name = "Normalize for Riley Moss";
+      s.workflows[x.wf].nodes[0].name = "Ask riley@acme.example";
+    }, true);
+    x.clay("workflows", "nodes", "update", x.wf, x.state((s) => s.workflows[x.wf].nodes[0].id), "--input", JSON.stringify({ description: EDITED }));
+    x.publish();
+  });
+  for (const file of ["ops.md", "state.json", "events.jsonl"]) expect(readFileSync(join(playDir(w.f, w.ref), file), "utf8")).not.toMatch(/riley/i);
+  expect(readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8")).toMatch(/source workflow \(wf_\w+\) is live in Clay, and nobody approved that: .*; edited since the test \(\d+ changes?\)/);
+  expect(items(w)[0]!.title).toMatch(/source workflow "Normalize for Riley Moss" .*; edited since the test: "Ask riley@acme.example" changed/);
+});
+
 test("a person says why it may stay live: it is hidden until another version or trigger is", async () => {
   const w = await published("function");
   w.publish();

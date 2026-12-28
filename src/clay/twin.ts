@@ -19,14 +19,14 @@ import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
-import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, companiesOf, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { type ExportedRun, RUN_EXPORT_COMMANDS, RunExport, runExport } from "./twin-run-export.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { readSavedRecords, type SavedRecords, savedRecordsPath, saveOnRecord, withSaved } from "./twin-saved-records.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
-import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace, worldOf, worldRead } from "./twin-world/index.ts";
+import { COMPANY_OWNERS, DEFAULT_WORKSPACE, ownRead, REALISTIC, SOURCE_FILTER, startingState, statePath, wantedWorkspace, worldOf } from "./twin-world/index.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -102,7 +102,7 @@ const Field = Resource.extend({ dataType: z.string(), hidden: z.boolean() });
 const Audience = Resource.extend({ filter: Filter, description: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
 const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional(), decidedAt: z.string().optional() });
 const State = z.object({
-  workspace: z.enum(["empty", "seeded", REALISTIC]).default("empty"),
+  workspace: z.enum(["empty", "seeded", REALISTIC, COMPANY_OWNERS]).default("empty"),
   seq: z.number().default(0), edgeSeq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
   fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
   functionApprovals: z.record(z.string(), FunctionApproval).default({}),
@@ -406,7 +406,11 @@ function readInput(raw: string | undefined, cwd: string): unknown {
 }
 
 /** The saved audience a seeded workspace starts with. Its id has the shape of a live one (audseg_ and letters or digits). */
+/** Whether a workspace starts with the saved audience and fields that were recorded. */
+const isSeeded = (workspace: string): boolean => workspace === "seeded" || workspace === COMPANY_OWNERS;
 const SEEDED_AUDIENCE_ID = "audseg_closedwon45d";
+/** What it holds: every company, as it was recorded, or in the workspace of ORCHID-793 those with a won deal. */
+const seededFilter = (workspace: string): object => (workspace === COMPANY_OWNERS ? SOURCE_FILTER : { type: "GroupOp", combinationMode: "And", items: [] });
 
 function readFailure(raw: string, e: unknown): string {
   const err = e as NodeJS.ErrnoException;
@@ -698,7 +702,7 @@ export class ClayTwin {
     return statePath(this.root, activeWorkspace.id);
   }
 
-  /** A new twin state starts empty unless GW_TWIN_WORKSPACE is seeded or realistic; a saved state keeps the workspace it began with. */
+  /** A new twin state starts empty unless GW_TWIN_WORKSPACE is seeded, realistic or company-owners; a saved state keeps the workspace it began with. */
   private load(): State {
     if (existsSync(this.statePath())) return readJson(this.statePath(), State);
     const workspace = this.workspaceKind();
@@ -707,7 +711,7 @@ export class ClayTwin {
   /** Which workspace this login's calls answer from, without reading the rest of its state. */
   private workspaceKind(): State["workspace"] {
     const wanted = wantedWorkspace(this.statePath());
-    return (["seeded", REALISTIC] as const).find((w) => w === wanted) ?? "empty";
+    return (["seeded", REALISTIC, COMPANY_OWNERS] as const).find((w) => w === wanted) ?? "empty";
   }
   private save(s: State) {
     writeJson(this.statePath(), s);
@@ -796,7 +800,7 @@ export class ClayTwin {
       const only = values.filter;
       if (only !== undefined && !/^id=[\w,-]+$/.test(only)) return unsupported(`field filter ${only}`);
       const ids = only?.slice(3).split(",");
-      return ok({ data: DEAL_FIELDS.filter((f) => !ids || ids.includes(f.id)).map((f) => ({ ...f, entityType: "deals" })) });
+      return ok({ data: DEAL_FIELDS.filter((f) => !ids || ids.includes(f.id)).map((f) => ({ ...f, entityType: "deals", isDefaultField: !f.id.startsWith("audf_") })) });
     }
     if (flags.includes("entity-type")) {
       if (entity === undefined) return invalid("required option '--entity-type <type>' not specified");
@@ -805,7 +809,7 @@ export class ClayTwin {
     const fieldCommand = key.startsWith("audiences fields ");
     const fixtureDir = join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay");
     const s = this.load();
-    const seeds = s.workspace === "seeded" ? readJson(join(fixtureDir, fieldCommand ? "audiences_fields_list.json" : "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
+    const seeds = isSeeded(s.workspace) ? readJson(join(fixtureDir, fieldCommand ? "audiences_fields_list.json" : "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
     const commit = (v: unknown) => { this.save(s); return ok(v); };
     const [id] = positionals;
     const seed = seeds.find(r => r.id === id && (!entity || r.entityType === entity));
@@ -859,7 +863,7 @@ export class ClayTwin {
     if (seed) {
       if (key !== "audiences get") return unsupported("changing a recorded audience");
       const get = readJson(join(fixtureDir, "audiences_get.json"), z.object({ stdout: Resource })).stdout;
-      return get.id === id ? ok(get) : unsupported(`reading the filter of recorded audience ${id}`);
+      return get.id === id ? ok(s.workspace === COMPANY_OWNERS ? { ...get, filter: SOURCE_FILTER } : get) : unsupported(`reading the filter of recorded audience ${id}`);
     }
     const index = s.audiences.findIndex(a => a?.id === id);
     const audience = s.audiences[index];
@@ -903,7 +907,7 @@ export class ClayTwin {
   }
   private fieldsHeld(s: State, entity: EntityType): z.infer<typeof Resource>[] {
     const recorded = join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_fields_list.json");
-    const seeds = s.workspace === "seeded" ? readJson(recorded, z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
+    const seeds = isSeeded(s.workspace) ? readJson(recorded, z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
     return [...seeds, ...s.fields].flatMap((f) => (f && f.entityType === entity ? [f] : []));
   }
 
@@ -942,10 +946,10 @@ export class ClayTwin {
     if (audienceId !== undefined) {
       const s = this.load();
       const audience = s.audiences.find((a) => a?.id === audienceId);
-      if (!audience && !(s.workspace === "seeded" && audienceId === SEEDED_AUDIENCE_ID)) return fail(6, "not_found", "No audience with id " + audienceId);
+      if (!audience && !(isSeeded(s.workspace) && audienceId === SEEDED_AUDIENCE_ID)) return fail(6, "not_found", "No audience with id " + audienceId);
       if (audience && audience.entityType !== "companies") return invalid("--audience-id must be a companies audience");
       try {
-        const members = audience ? matchFilter("companies", audience.filter, (e) => this.fieldTypes(s, e)) : RECORDS.companies.map((r) => r.id);
+        const members = matchFilter("companies", audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e));
         ids = ids.filter((id) => members.includes(id));
       } catch (e) {
         if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
@@ -971,10 +975,11 @@ export class ClayTwin {
       if (ids.length > 100) return invalid(invalidOption(key, "--ids", rawIds, "--ids accepts at most 100 ids"));
       if (ids.some((x) => !/^\d+$/.test(x))) return invalid(invalidOption(key, "--ids", rawIds, "every id must be an integer"));
       const wanted = ids.map(Number);
-      // relatedRecords is left out, which its help allows and says does not mean there are none: the records are related
-      // (a company's deals), and the value Clay gives `relationship` is not recorded.
+      // A person's companies come in relatedRecords, in the shape real Clay gave on 2026-12-27. It is left out of companies
+      // and deals, which its help allows and says does not mean there are none: what Clay gives there isn't recorded.
+      const related = (r: { id: number; fields: Record<string, unknown> }) => (entityFlag === "people" ? { relatedRecords: { items: companiesOf(r as Parameters<typeof companiesOf>[0]).map((c) => ({ relationship: "company_role", entityType: "COMPANIES", recordId: c.id })), hasMore: false } } : {});
       const held = entityFlag === "deals" ? deals() : RECORDS[entityFlag as EntityType];
-      return ok({ data: held.filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields })) });
+      return ok({ data: held.filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields, ...related(r) })) });
     }
 
     const query = flagOf("query");
@@ -1021,10 +1026,10 @@ export class ClayTwin {
       else if (entityFlag === "deals") ids = deals().map((d) => d.id);
       else if (audienceId !== undefined) {
         const audience = s.audiences.find((a) => a?.id === audienceId);
-        const seeded = s.workspace === "seeded" && audienceId === SEEDED_AUDIENCE_ID;
+        const seeded = isSeeded(s.workspace) && audienceId === SEEDED_AUDIENCE_ID;
         if (!audience && !seeded) return fail(6, "not_found", "No audience with id " + audienceId);
         const saved = (audience?.entityType ?? "companies") as EntityType;
-        ids = matchFilter(saved, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, (e) => this.fieldTypes(s, e));
+        ids = matchFilter(saved, audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e));
       } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter, (e) => this.fieldTypes(s, e));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
@@ -1095,13 +1100,13 @@ export class ClayTwin {
     if (fields === undefined) return fail(2, "validation_error", "required option '--fields <id,...>' not specified");
     if (fields === "" || fields === true) return tooSmall();
     if (!id) return tooSmall();
-    const seeded = s.workspace === "seeded" && id === SEEDED_AUDIENCE_ID;
+    const seeded = isSeeded(s.workspace) && id === SEEDED_AUDIENCE_ID;
     const audience = s.audiences.find((a) => a?.id === id);
     if (!audience && !seeded) return fail(6, "not_found", `No audience with id ${id}`);
     const entity = (audience?.entityType ?? "companies") as EntityType;
     let total: number;
     try {
-      total = matchFilter(entity, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, (e) => this.fieldTypes(s, e)).length;
+      total = matchFilter(entity, audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e)).length;
     } catch (e) {
       if (e instanceof InvalidScope) return fail(2, "validation_error", e.message);
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
@@ -1183,7 +1188,7 @@ export class ClayTwin {
       // A webhook or a manual trigger fires when somebody sends it something, never by itself.
       const firing = live.triggers.filter((t) => !["webhook", "manual"].includes(t.triggerType) && w.triggers.some((x) => x.id === t.id && x.status === "live"));
       for (const trigger of firing) {
-        const inputs = this.sourceRows(s, trigger, 0, Infinity).rows.map(triggerOutput);
+        const inputs = this.sourceRows(s, trigger, 0, Infinity).rows.map((r) => triggerOutput(r, trigger.settings.entityType === "CONTACT" ? "people" : "companies"));
         const made = inputs.map(() => ({ id: this.id(s, "wfr"), workflowId, rowId: "live", snapshotId: w.publishedSnapshotId!, startedAt: new Date().toISOString(), status: "completed", dataCreditsUsed: 0, actionCreditsUsed: 0, triggerId: trigger.id }));
         const ran = runGraph(this.world(s, live, { spent: 0 }), inputs.map((x) => ({ outputs: { [trigger.nodeId]: x } })));
         for (const [i, run] of made.entries()) {
@@ -1267,7 +1272,7 @@ export class ClayTwin {
 
   private lifecycle(key: string, args: string[], pathLength: number, cwd: string): TwinResult {
     const s = this.load();
-    const seeds = s.workspace === "seeded" ? readJson(join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
+    const seeds = isSeeded(s.workspace) ? readJson(join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
     return twinLifecycle(key, {
       life: s.lifecycles, args, pathLength, positionals: positionals(args, pathLength), flag: (name) => flag(args, name),
       readInput: (raw) => (raw === undefined ? undefined : readInput(raw, cwd)),
@@ -1400,7 +1405,7 @@ export class ClayTwin {
     const entity: EntityType = trigger.settings.entityType === "CONTACT" ? "people" : "companies";
     const inputs = new Map(trigger.testRows.map((r) => {
       const record = r.record && RECORDS[entity].find((x) => x.id === r.record!.id);
-      return [r.id, triggerOutput(record ? { ...r, inputs: { ...record.fields } } : r)];
+      return [r.id, triggerOutput(record ? { ...r, inputs: { ...record.fields } } : r, entity)];
     }));
     const input = (run: z.infer<typeof Run>) => inputs.get(run.rowId)!;
     for (const run of runs) Object.assign(run, { triggerId: trigger.id, batchId });
@@ -1461,7 +1466,7 @@ export class ClayTwin {
     if (parsed && "error" in parsed) return fail(2, "validation_error", parsed.error);
     // A command a later CLI added is answered only by a twin of a version whose recording has it.
     if (!parsed && (ADDED_IN_1_32.has(key) || RECORDED_ONLY.has(key))) return null;
-    const own = this.workspaceKind() === REALISTIC && scenario !== "no-audiences" ? worldRead(key, { flag: (name) => flag(args, name), audiences: () => this.load().audiences }) : undefined;
+    const own = scenario !== "no-audiences" ? ownRead(this.workspaceKind(), key, { flag: (name) => flag(args, name), audiences: () => this.load().audiences }) : undefined;
     if (own) return ok(own);
     if (Object.hasOwn(resourceCommands, key)) return this.resource(key, args.slice(path.length), cwd, resourceCommands[key]!);
     if (LIFECYCLE_COMMANDS.has(key)) return this.lifecycle(key, args, path.length, cwd);

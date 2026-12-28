@@ -7,6 +7,12 @@ export type TypedFlag = readonly [name: string, value?: string];
 /** How a command that moves a play goes on: every one of them takes these, so they go into whatever such command gw prints next. */
 export const GO_ON = ["no-run", "json", "detach"] as const;
 
+/** Flags whose value is one of gw's own codes or a number, never a person's words. Any other flag that takes a value may hold some. */
+export const CODES: ReadonlySet<string> = new Set(["gate", "expect", "confirm", "max-fanout"]);
+
+/** What a person typed after each flag, but for the codes: a flag added later is in it until somebody adds it there. */
+export const typedWords = (typed: readonly TypedFlag[] | undefined): string[] => (typed ?? []).flatMap(([name, value]) => (value === undefined || CODES.has(name) ? [] : [value]));
+
 /** Flags for a command line, each after a space; "" for none. */
 export function flagWords(flags: readonly TypedFlag[]): string {
   return flags.map(([name, value]) => ` --${name}${value === undefined ? "" : ` ${/^[\w.:/-]+$/.test(value) ? value : quoteArg(oneLine(value))}`}`).join("");

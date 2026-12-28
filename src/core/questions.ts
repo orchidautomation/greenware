@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
+import { addressRule, sameCommand, hidingAddresses, refuseAddresses } from "./kept-addresses.ts";
 import { asksAfresh, keepAnswers, keptChanges, loadKept, settledAsKept } from "./kept.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
@@ -433,7 +434,8 @@ function changeWith(play: PlayState, words: string, read: string, opts: { answer
   return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
 }
 
-const inStage = () => Boolean(process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF);
+/** Whether a stage's agent runs this. */
+export const inStage = (): boolean => Boolean(process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF);
 
 /**
  * Refuses a decision that is only a person's when it comes from inside a stage session, as gw accept does: the engine sets
@@ -572,7 +574,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     refuseUnseen(f, ref, q, item, opts.expect);
     return { print: questionsPrint(q), ...(opts.expect === undefined ? {} : { named: true }) };
   };
-  return withLeaseToChange(f, ref, words, { answers: true, typed: opts.vouched?.typed, check: () => check() }, () => {
+  return hidingAddresses(f, ref, [answer], () => withLeaseToChange(f, ref, words, { answers: true, typed: opts.vouched?.typed, check: () => check() }, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
@@ -587,6 +589,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
       throw new FactoryError(`${state}. ${changeCommand(f, play, words, { answers: true, typed: opts.vouched?.typed, from })}`);
     }
     if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
+    refuseAddresses(f, play, addressRule(f, play), [answer], { nothing: `${id} wasn't answered`, again: sameCommand("answer", ref, ` ${id}${opts.standing ? " --standing" : ""}${goOnWords(opts.vouched?.typed, "<…>")}`, ' "<the same words>"'), vouched: opts.vouched });
     const read = answer === null ? { answer: null } : readAnswer(f, ref, item, answer);
     const typed = read.answer;
     if (opts.standing && !typed) throw new FactoryError("A standing answer is the person's own words; the default can't be marked standing.");
@@ -609,7 +612,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     // With --json, console.log is stderr, so stdout stays one JSON object.
     if ("note" in read && read.note) (opts.report ?? console.log)(read.note);
     return q;
-  });
+  }));
 }
 
 /**

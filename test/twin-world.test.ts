@@ -541,7 +541,12 @@ test("a blank text field counts as another value in each spelling live Clay take
     expect([condition, count("companies", condition)]).toEqual([condition, all - control]);
     expect([condition, where("companies", condition).length]).toEqual([condition, all - control]);
   }
-  expect(count("people", 'account.audf_experiment != "control"')).toBe(total("people") - count("people", 'account.audf_experiment = "control"'));
+  // Someone with no company meets no condition on one, this one neither (seen in people filters on live Clay, 2026-12-27).
+  const { companies, people } = realisticWorld().records;
+  const domains = new Set(companies.map((c) => c.fields.domain).filter((x) => x !== null));
+  const alone = people.filter((x) => !domains.has(x.fields.company_domain!)).length;
+  expect(alone).toBeGreaterThan(0);
+  expect(count("people", 'account.audf_experiment != "control"')).toBe(total("people") - alone - count("people", 'account.audf_experiment = "control"'));
   // Seen in live Clay (CLI 1.39.0): exit 2, validation_error and these words, with the place of the NOT.
   for (const [command, query, col] of [["search-count", 'count from companies where industry not in ("x")', 37], ["search-ids", 'select from companies where country = "Germany" and audf_experiment not in ("control")', 69]] as const) {
     const r = clay("audiences", "records", command, "--query", query);

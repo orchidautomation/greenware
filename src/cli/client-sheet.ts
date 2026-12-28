@@ -1,6 +1,6 @@
 import { CopyError } from "../core/client-copy.ts";
 import { emailsIn } from "../core/contact-details.ts";
-import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, soleQuestion, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
+import { AddressLineError, refuseLineAddresses, type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, soleQuestion, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateAEnded } from "../core/gates.ts";
@@ -8,6 +8,7 @@ import { loadPlay } from "../core/play.ts";
 import { nextStep, showFirst } from "../core/next.ts";
 import { numberIn, plainAnswer } from "../core/plain-answer.ts";
 import { quoted } from "../core/printable.ts";
+import { hiderOf } from "../core/kept-addresses.ts";
 import { oneLine } from "../core/reasons.ts";
 import type { AffectedPlay } from "../core/reps.ts";
 import { SecretError, shownBack, type Vouched } from "../core/secrets.ts";
@@ -351,6 +352,14 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   a = { ...a, corrections: page ? inWords(page, a.corrections) : a.corrections };
   const again = (sheet: ClientSheet, words: readonly string[], hash = sheet.hash) => yesCommand(sheet, words, a.vouched?.notASecret && words.length > 0, a.branch, hash);
   const notKept = (dropped: readonly string[]) => (dropped.length ? wrap(`Not kept: ${dropped.map((x) => oneLine(x)).join("; ")}. ${page ? "The page doesn't ask that any more, or no longer has that answer" : "A number says something only on the page it was read on, and that one isn't known here"}. Answer it again on the page as it is now.`, width).map((l) => yellow(l)) : []);
+  /** Words that were refused, to fix: a number that is no answer of its question is a blank again. */
+  const toFix = () => a.corrections.filter((x) => !sizeAsked(before, SIZE_LINE) || !isLine(x, SIZE_LINE) || takes(f, before, x, a)).map((x) => { const { dropped } = stillAnswers(before.sections, before, [x]); return dropped.length ? withoutNumbers([x])[0]! : x; });
+  try {
+    refuseLineAddresses(f, client, a.corrections, a.parts);
+  } catch (e) {
+    if (e instanceof AddressLineError) throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\nYour words, to fix and send again:\nnext: ${hiderOf(new Set(e.addresses))(again(before, toFix(), a.expect))}`);
+    throw e;
+  }
   if (readAgainFirst(f, client, a)) {
     const sheet = await showSheet(f, client, { parts: a.parts });
     const { kept, dropped } = stillAnswers(page, sheet, a.corrections);
@@ -358,8 +367,6 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
     const why = `Nothing was approved yet: what gw had read of ${client} came from another Clay workspace, or from before gw noted which one. ${failed.length ? `It tried to read ${client} again, and couldn't read all of it (${failed.map((x) => `"${x}"`).join(", ")}): the page says what is missing. To try once more: gw client sheet ${client}. Or approve this page as it is:` : `It has read ${client} again. Approve this page instead:`}`;
     return { outcome: { kind: "changed", sheet, changes: null, kept, dropped }, lines: [...wrap(why, width).map((l) => yellow(l)), "", ...pageLines(sheet, width, false, !!a.prompt), "", ...notKept(dropped), ...yesLines(f, sheet, kept, width, a)], next: again(sheet, kept) };
   }
-  /** Words that were refused, to fix: a number that is no answer of its question is a blank again. */
-  const toFix = () => a.corrections.filter((x) => !sizeAsked(before, SIZE_LINE) || !isLine(x, SIZE_LINE) || takes(f, before, x, a)).map((x) => { const { dropped } = stillAnswers(before.sections, before, [x]); return dropped.length ? withoutNumbers([x])[0]! : x; });
   const beside = () => { const lines = stillThereLines(saidStillThere(f, before, a.corrections, a), width); return lines.length ? `${lines.join("\n")}\n` : ""; };
   let outcome: SheetOutcome;
   try {
@@ -367,9 +374,10 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   } catch (e) {
     if (e instanceof UnansweredError) throw new UnansweredError(`Nothing was approved: ${e.message}\n${beside()}Put your answer in the command:\nnext: ${again(before, toFix(), a.expect)}`);
     if (!(e instanceof FactoryError) || e instanceof SecretError || !a.corrections.length) throw e;
+    const hide = e instanceof AddressLineError ? hiderOf(new Set(e.addresses)) : (x: string) => x;
     const exact = a.corrections.map((x) => insisted(f, before, x, a) ?? x);
     const insist = exact.some((x, i) => x !== a.corrections[i]) && takes(f, before, exact.at(-1)!, { ...a, others: exact.slice(0, -1) }) ? `With your exact words as the rule:\n  ${again(before, exact, a.expect)}\n` : "";
-    throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\n${beside()}${insist}Your words, to fix and send again:\nnext: ${again(before, toFix(), a.expect)}`);
+    throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\n${beside()}${hide(insist)}Your words, to fix and send again:\nnext: ${hide(again(before, toFix(), a.expect))}`);
   }
   if (outcome.kind === "approved") return { outcome, lines: approvedLines(f, outcome, width, before), next: `gw idea ${client} "<the ask, in the client's words>"` };
   if (outcome.kind === "reread") {

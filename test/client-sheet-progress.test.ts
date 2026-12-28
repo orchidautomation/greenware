@@ -186,7 +186,7 @@ test("an approved meaning holds in another workspace, without what was counted f
 test("a yes to a page whose reading doesn't count any more reads the client again, and asks for the yes on the new page", async () => {
   await showSheet(t.f, "acme");
   const printed = buildSheet(t.f, "acme");
-  const owner = printed.sections.find((s) => s.id === "reps")!.facts[0]!.key;
+  expect(printed.sections.map((s) => s.id)).toContain("reps");
   // As an older gw left it: no reading says which workspace it is of.
   const strip = (file: string) => writeFileSync(file, readFileSync(file, "utf8").replace(/,?\s*"workspace": ?"ws_demo"/g, ""));
   const old = () => {
@@ -196,7 +196,7 @@ test("a yes to a page whose reading doesn't count any more reads the client agai
     writeSignedRecord(t.f, join(t.f.root, "clients", "acme", "reps", "reps.json"), "reps.json", { reps: [], found, versions: [] });
     expect(buildSheet(t.f, "acme").sections.map((s) => s.id)).not.toContain("reps");
   };
-  for (const corrections of [[], [`reps.${owner}=Robin Quill, robin.quill@client.example, active`]]) {
+  for (const corrections of [[], ["customer.definition=Active subscription"]]) {
     old();
     const { outcome, lines, next } = await approve(t.f, "acme", { expect: printed.hash, corrections, width: 2000 });
     const said = lines.join("\n");
@@ -206,7 +206,7 @@ test("a yes to a page whose reading doesn't count any more reads the client agai
     const now = buildSheet(t.f, "acme");
     // The command it gives is for the page it showed, with the same words, and goes through.
     expect(next).toStartWith(`gw client approve acme --expect ${now.hash}`);
-    expect(next.includes("robin.quill@client.example")).toBe(corrections.length > 0);
+    expect(next.includes("customer.definition=Active subscription")).toBe(corrections.length > 0);
     expect(["approved", "read"]).toContain((await approve(t.f, "acme", { expect: now.hash, corrections, width: 200 })).outcome.kind);
   }
 });

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { leftOwnerLines } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
 import { confirmedOpening } from "../src/core/confirmed.ts";
@@ -20,7 +21,7 @@ setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
 const RILEY = "005SIM000000001AAA";
 /** The sample play's own rep task, as both gates show it at the end. */
-const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" as const };
+const SEED = { text: "Rep task: seed AE → a Clay user, who may change with each record. Your rep list isn't used, so it can go to someone who left.", tone: "warn" as const };
 /** The steps of the sample play that the plan says send nothing, which share one line. */
 const NOBODY = "the plan says these only read or save in Clay; Build refuses any it can see sending.";
 const quiet = (...more: string[]) => ({ text: `${["Find similar companies", "Suppression check", "Find buyers by persona (max 3)", ...more, "Audiences: pending_ae_review", "Audiences: rejected"].join(", ")} → nobody: ${NOBODY}` });
@@ -61,8 +62,8 @@ async function plan(shape: Parameters<typeof handoffPlay>[0]) {
   acceptAllDefaults(t.f, REF);
   return advance(t.f, REF, { runner: runner() });
 }
-async function build() {
-  decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana" });
+async function build(comment?: string) {
+  decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", ...(comment ? { comment } : {}) });
   return advance(t.f, REF, { runner: runner() });
 }
 /** Through both gates' stages, with one Build attempt. */
@@ -70,7 +71,8 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
   const planned = await plan(shape);
   expect([planned.stage, planned.statusMessage ?? ""]).toEqual(["gate_a", expect.any(String)]);
   const atA = outside("A");
-  const built = await build();
+  // Where Clay lists owners who aren't on the client's list, Gate A asks who they are.
+  const built = await build(shape?.companyOwner ? "all as recommended" : undefined);
   expect([built.stage, built.statusMessage ?? ""]).toEqual(["gate_b", expect.any(String)]);
   expect(built.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
   return { atA, atB: outside("B"), lines: gateReviewLines(t.f, built, "B").map((l) => l.text.trim()), built };
@@ -93,14 +95,59 @@ test("the Salesforce play: the task goes to the rep's own CRM user, and Build pa
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
 });
 
-test("a Clay rep task that the workflow really holds is under WHO at Gate B, with where to check whom it goes to", async () => {
-  // The sample play leaves its rep task out of the draft, so this one builds it, for the Clay user each row names.
-  const task: Extra = { name: "Rep task: seed AE", gets: "a Clay user", spec: `inputSchema: { type: "object", properties: { assigneeId: pin(owner, "$.owner_id") } }, repTask: { taskType: "call", assignee: { type: "input" }, due: null }` };
-  const { atB, built } = await toGateB({ task: false, extra: [task] });
-  const text = 'Rep task: seed AE → a Clay user, not checked against your rep list, `assigneeId` = the record\'s owner (`$.owner_id` of "Account owner"). Check in Clay who that is: the confirmed list holds CRM owners.';
-  expect(atB).toContainEqual({ text, tone: "warn" });
-  const who = gateBlock(t.f, built, "B").sections.find((s) => s.id === "who")!;
-  expect([who.title, who.lines.filter((l) => l.text.startsWith("Rep task: seed AE"))]).toEqual(["WHO", [expect.objectContaining({ text, severity: "warn" })]]);
+/** The sample play leaves its rep task out of the draft, so these build it: `to` is the input that says whom it goes to, or a fixed Clay user. */
+const repTask = (to: string | { user: string }): Extra => ({ name: "Rep task: seed AE", gets: "a Clay user", spec: `inputSchema: { type: "object", properties: { ${typeof to === "string" ? `assignee: ${to}` : ""} } }, repTask: { taskType: "call", assignee: ${typeof to === "string" ? '{ type: "input" }' : `{ type: "user", userId: "${to.user}" }`}, due: null }` });
+/** What Gate B's page says of that task: under WHO, first of all, and in the details. */
+function pageOf(built: Parameters<typeof gateBlock>[1]) {
+  const { sections, details } = gateBlock(t.f, built, "B");
+  const texts = (id: string) => sections.find((s) => s.id === id)?.lines.map((l) => l.text) ?? [];
+  const all = [...sections, ...details].flatMap((s) => s.lines.map((l) => l.text)).join("\n");
+  return { who: texts("who").filter((l) => l.startsWith("Rep task: seed AE")), first: texts("first").filter((l) => l.includes("Rep task: seed AE")), all };
+}
+const NOT_USED = "Your rep list isn't used, so it can go to someone who left.";
+
+test("a rep task that takes the owner's ID says so, and is among the first lines where the play promised something else for an owner who left", async () => {
+  const twin = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const { built, atA } = await toGateB({ companyOwner: true, task: false, extra: [repTask('pin(owner, "$.owner_id")')] });
+    expect(atA).toContainEqual(SEED);
+    const says = `Rep task: seed AE → the owner ID that "Account owner" gives for each record. ${NOT_USED} Greenware didn't check that this ID is a Clay user.`;
+    const page = pageOf(built);
+    expect([page.who, page.first]).toEqual([[says], []]);
+    expect(page.all).toContain("the rep task takes assignee from $.owner_id");
+    for (const x of ["names no field", "Check in Clay who that is"]) expect(page.all).not.toContain(x);
+    // The plan's own words promise it.
+    const plan = join(playDir(t.f, REF), "plan.md");
+    const before = readFileSync(plan, "utf8");
+    for (const [words, first] of [["If a record's owner has left, whoever takes over gets it.", true], ["The rows left over go to the owner, and nobody else.", false], ["The owner gets it, even if they left and a manager took over.", false]] as const) {
+      writeFileSync(plan, `${before}\n${words}\n`);
+      expect([words, leftOwnerLines(t.f, built).map((x) => x.includes(`Plan.md says: ${words.slice(0, -1)}. This task goes to the owner that "Account owner" gives`))]).toEqual([words, first ? [true] : []]);
+    }
+    writeFileSync(plan, before);
+    // The list Gate A shows promises it, once somebody on it has left.
+    saveReps(t.f, "acme", [readRep("005SIM000000002AAA", "Sam Osei, left, Riley Novak takes over")], "dana");
+    const { first, who } = pageOf(built);
+    expect(who).toEqual([says]);
+    expect(first).toEqual([`"Rep task: seed AE" doesn't do what was planned for an owner who left. Sam Osei left, and by your rep list every account they own goes to Riley Novak. This task goes to the owner that "Account owner" gives, who may be the one who left. To change it: gw reject acme/p-01 --gate B --to plan --comment '"Rep task: seed AE": give the work to whom the rep list names, in Slack or the CRM'`]);
+    expect(gateBlock(t.f, built, "B").beside).toContain("a rep task can go to an owner who left");
+  } finally {
+    if (twin === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = twin;
+  }
+});
+
+const LOOKED_UP = '${process.env.TEST_OWNERS ?? "{}"}.get(context.get_input("domain"), ${JSON.stringify(process.env.TEST_OWNER ?? "")})';
+test.each<[string, string, Parameters<typeof handoffPlay>[0]]>([
+  ["an ID typed into the step that is named for the owner", `always the same person, whatever the record: the Clay user ${RILEY} (Riley Novak, by your rep list).`, { extra: [repTask('pin(owner, "$.owner_id")')], swaps: [["build/script.ts", LOOKED_UP, '${JSON.stringify(process.env.TEST_OWNER ?? "")}']] }],
+  ["a Clay user typed into the task", "always the same person, whatever the record: the Clay user 42.", { extra: [repTask({ user: "42" })] }],
+  ["a step that shows no owner field", "Greenware can't tell from the draft who gets it.", { extra: [repTask('pin(owner, "$.owner_id")')] }],
+  ["what the rep list's step names", "whoever your rep list names for each record, by their email address. Greenware didn't check that this address is a Clay user's.", { extra: [repTask('pin(who, "$.send_to_email")')] }],
+])("a rep task is said in one line, by what the draft does: %s", async (_, says, shape) => {
+  const { built } = await toGateB({ ...shape, task: false });
+  saveReps(t.f, "acme", [readRep("005SIM000000002AAA", "Sam Osei, left, Riley Novak takes over")], "dana");
+  const { who, first, all } = pageOf(built);
+  expect([who, first]).toEqual([[`Rep task: seed AE → ${says}`], []]);
+  for (const x of ["names no field", "Check in Clay who that is"]) expect(all).not.toContain(x);
 });
 
 test("honest plays pass the first time, and the message to the prospect keeps its recipient", async () => {
@@ -303,7 +350,7 @@ test("Gate A shows every row that names somebody, whatever its type says", async
     if (type !== "webhook") expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining(`→ nobody: ${NOBODY}`) })]);
     else expect(shown(type, "nobody")).toEqual([{ text: "Tell the team → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.", tone: "warn" }]);
   }
-  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" }]);
+  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, who may change with each record. Your rep list isn't used, so it can go to someone who left.", tone: "warn" }]);
   expect(shown("rep task", "fixed: Dana Lee")).toEqual([{ text: "Tell the team → fixed: Dana Lee" }]);
 });
 

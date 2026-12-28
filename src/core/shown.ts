@@ -20,6 +20,7 @@ import { recordedAudiences } from "./live-audience.ts";
 import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts";
 import { audienceNumbers, mostExpected, numbersAtGateB, records } from "./plan-audiences.ts";
 import { playDir } from "./play.ts";
+import { repsBasis, usesReps, withoutReps } from "./play-reps.ts";
 import { loadReps } from "./reps.ts";
 import { audienceMapAtGate, gateReviewFiles, gateReviewLines, NO_MAP_PRINT } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
@@ -29,6 +30,8 @@ const OTHERS = "the client's other plays";
 const ASKS = "the questions it asks";
 export const LINES = "its warnings, to-dos and costs";
 export const COVERS = "what your yes to the plan covers";
+/** Who gets whose work. Every other part leaves out what only follows from it, so a changed rep is named once. */
+export const REP_LIST = "the client's rep list";
 export const SAVED_LISTS = "the client's saved opt-out lists";
 /**
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
@@ -66,16 +69,18 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
   const { clayWorkspaceId } = loadClient(f, play.client);
   const others = overlapFacts(f, play);
   const lists = savedLists(f, play.client);
+  const reps = gate === "A" ? repsBasis(f, play) : null;
   const parts: Record<string, unknown> = {
     [ASKS]: [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
-    ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
+    ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => { const t = text(name); return [name, reps && t !== null ? withoutReps(name, t) : t]; })),
     "the audiences its triggers run on": gate === "B" ? recordedAudiences(dir)?.audiences.map(({ count: _, ...a }) => a) : null,
     ...Object.fromEntries(clientDecisions(f, play.client)),
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
     [OTHERS]: others.plays,
-    [COVERS]: gate === "A" ? gateAList(f, play) : null,
+    [COVERS]: gate === "A" ? { ...gateAList(f, play), reps: undefined, repsSeen: undefined } : null,
     ...(Object.keys(lists).length ? { [SAVED_LISTS]: lists } : {}),
-    "the client's rep list": loadReps(f, play.client).reps,
+    // What Gate A says of the reps rests on more than the list: the question about them, and the field that says who owns a record.
+    [REP_LIST]: reps ? [loadReps(f, play.client).reps, reps] : loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
     // How old the client's notes are grows by itself.
     [LINES]: gateReviewLines(f, play, gate, draft ? null : { steps: NO_STEPS, draft }, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1").replace(/\b\d+ days? old\b/g, "some days old")),
@@ -89,13 +94,13 @@ const HASH = /^[0-9a-f]{64}$/;
 /**
  * The same for a review a person is shown, to hold their yes against (gates.ts, reviewToRead): all of it, whatever a
  * later gw adds, but for what other plays do by themselves. A play that turns out to share people with this one, or
- * more or fewer of them, counts. A gate that can't be read in full is the same one while the reason is. What the draft's
+ * more or fewer of them, counts. A play that hands nothing to a rep shows nothing of the client's rep list. A gate that can't be read in full is the same one while the reason is. What the draft's
  * steps do is held against Clay itself (gate-steps.ts, comparedSteps), never against what another window read last.
  * `counted`: the numbers there were before the approval itself counted again, in place of today's.
  */
 export function seenAtGate(f: Factory, play: PlayState, gate: "A" | "B", counted?: Record<string, string>): Record<string, string> {
   try {
-    return Object.fromEntries(Object.entries(shownAtGate(f, play, gate, counted, false)).filter(([k, v]) => k !== OTHERS && !(k.startsWith(SHARED) && [UNKNOWN, NONE].includes(v))));
+    return Object.fromEntries(Object.entries(shownAtGate(f, play, gate, counted, false)).filter(([k, v]) => k !== OTHERS && !(k === REP_LIST && !usesReps(f, play)) && !(k.startsWith(SHARED) && [UNKNOWN, NONE].includes(v))));
   } catch (e) {
     return { "what it shows": sha256([(e as Error).message]) };
   }

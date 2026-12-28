@@ -15,8 +15,8 @@ interface Shape { required: string[]; optional: string[]; refused: string[] }
 const recorded = JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", "recorded-action-shapes.json"), "utf8")) as { source: string; actions: Record<string, Shape>; unrecorded: Record<string, string> };
 type Mapping = Record<string, { type: string; value?: unknown }>;
 
-/** `lookupFields|domain` → `lookupFields|<field>`; the selected* lists keep their names. */
-const generic = (key: string) => (/^(\w+)\|(?!selected)/.test(key) ? key.replace(/\|.*/, "|<field>") : key);
+/** `lookupFields|domain` → `lookupFields|<field>`; the lists of fields keep their names. */
+const generic = (key: string) => (/^(\w+)\|(?!selected|fieldsToFilterBy$|segmentIds$)/.test(key) ? key.replace(/\|.*/, "|<field>") : key);
 
 interface Param { name: string; type?: string; required?: boolean; typeSettings?: { elements?: Param[] } }
 function inputsOf(params: Param[]): { required: string[]; optional: string[] } {

@@ -84,7 +84,7 @@ const SMALL: Record<string, () => Row[]> = {
     { Id: id("00T", 2), Subject: "Lookalike review: tidewater.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: null, WhoId: id("00Q", 2), OwnerId: REP.Id },
   ],
   Opportunity: () => deals().map((d) => ({
-    Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id!, StageName: d.fields.stage!, Type: DEAL_TYPE.get(d.id) ?? null,
+    Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id === undefined ? (d.companyId === 101 ? REP.Id : LEFT.Id) : d.fields.owner_id, StageName: d.fields.stage!, Type: DEAL_TYPE.get(d.id) ?? null,
     IsClosed: d.fields.is_closed!, IsWon: d.fields.is_won!, Amount: d.fields.amount!, CloseDate: d.fields.close_date!,
     RecordTypeId: d.fields.opportunity_type!, CreatedDate: `${new Date(Date.parse(String(d.fields.close_date)) - 60 * 86_400_000).toISOString().slice(0, 10)}T15:00:00.000+0000`,
   })),

@@ -85,7 +85,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
   "client read-only": { value: ["note", "play"], boolean: ["not-a-secret", "revoke", "json"], positionals: ["<id>", "<function-agent-or-address>"] },
-  "client reps": { value: ["expect"], repeatable: ["rep"], boolean: ["refresh", "accept", "json"], positionals: ["<id>"] },
+  "client reps": { value: ["expect", "owner-from"], repeatable: ["rep"], boolean: ["refresh", "accept", "json"], positionals: ["<id>"] },
   "client resolve-call": { value: ["note", "use"], boolean: ["not-a-secret", "json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
   "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
@@ -144,6 +144,17 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "herdr idea": { positionals: ["<client>|<client>/<play>"] },
   "herdr client": { positionals: [] },
   "herdr doctor": { positionals: [] },
+};
+
+/**
+ * How a command treats an email address in what is typed for it (ORCHID-793). `asks`: it reads its own words for one, and
+ * asks in them. `private`: they go to a file git never takes, the client's rep list or the rows of a test. A command that
+ * isn't here is asked about by main.ts before it starts, so a new one can't save an address unasked.
+ */
+export const OWN_ADDRESSES: Readonly<Record<string, "asks" | "private">> = {
+  idea: "asks", answer: "asks", approve: "asks", reject: "asks", reopen: "asks", accept: "asks", stop: "asks", "todo done": "asks", inbox: "asks",
+  "client approve": "asks", "client standard": "asks", "client standards": "asks", "client decide": "asks",
+  "client reps": "private", "test-data": "private",
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */

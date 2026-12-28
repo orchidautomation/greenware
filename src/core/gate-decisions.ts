@@ -54,6 +54,15 @@ const DecisionShape = z.object({
   clarify: z.object({ question: z.string().regex(/^Q\d+$/, "a Clarify question's id, like Q1"), answer: z.string().trim().min(1), changed: z.string().trim().min(1).optional() }).optional(),
 });
 
+/**
+ * The same as Gate A reads it. Only Greenware asks one without a recommendation: a planner's own is sent back
+ * (decisionErrors). "As recommended" never settles it.
+ */
+const AskedShape = DecisionShape.extend({ recommended: DecisionShape.shape.recommended.optional() });
+
+/** The decision the engine adds about the client's reps. Its id is Greenware's: one a plan wrote under it is replaced. */
+export const REPS_DECISION = "client-reps";
+
 type PlanAsks = NonNullable<PlayState["planAsks"]>;
 
 export interface DecisionOption {
@@ -194,7 +203,7 @@ function planned(dir: string, kind: Deliverable, instead?: Record<string, string
   const raw = rawDecisions(dir, kind, instead);
   if (raw === undefined || raw === null) return [];
   const entries: unknown[] = Array.isArray(raw) ? raw : [raw];
-  const parsed = entries.map((d) => DecisionShape.safeParse(d));
+  const parsed = entries.map((d) => ((d as Raw | null)?.id === REPS_DECISION ? AskedShape : DecisionShape).safeParse(d));
   const claims = parsed.flatMap((p) => (p.success && p.data.settles ? [p.data.settles] : []));
   const blocked = blockedRequirements(dir);
   const answers = parsed.some((p) => p.success && p.data.clarify) ? clarifyAnswers(dir) : new Map<string, ClarifyAnswer>();
@@ -203,7 +212,7 @@ function planned(dir: string, kind: Deliverable, instead?: Record<string, string
     if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
     const { id, question, options, recommended, yes, settles, clarify } = p.data;
     const once = (x: string) => options.filter((o) => bareId(o.id) === bareId(x)).length === 1;
-    const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
+    const at = recommended !== undefined && once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
     const follow = at >= 0 && options[at]!.action === "approve";
     // One for after go-live leaves this version on the recommendation, so that one has to work, and its doubts count.
     const doubts = (o: { action: DecisionAction; what: string }) => (o.action === "later" ? follow && doubtful(options[at]!.what) : o.action === "approve" && doubtful(o.what));
@@ -402,6 +411,8 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   const taken = new Map<string, string>();
   const settled = new Map<string, string>();
   entries.forEach((d, i) => {
+    // Greenware's own, left from an earlier plan: it is written again once this one passes.
+    if ((d as Raw | null)?.id === REPS_DECISION) return;
     const parsed = DecisionShape.safeParse(d);
     if (!parsed.success) return void errors.push(`${file}: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${EXAMPLE}`);
     const { id, options, recommended, yes, settles, clarify } = parsed.data;

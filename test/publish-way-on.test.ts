@@ -291,6 +291,16 @@ describe("the trigger was deleted from the draft after a publish whose answer go
     w.state((s) => void (s.workflows[w.wf].publishedGraphs[live].triggers[0].settings.scheduleConfig = EVERY_5_MINUTES), true);
     expect(liveOffApproval(w.f, w.play, signed, [], live)).toEqual({ differs: [expect.stringContaining("another setting for its schedule")] });
   }, 60_000);
+
+  test("a setting that holds somebody's address is named without it: the stop is saved in the play's history", async () => {
+    const w = new World(await approved("workflow"), "workflow");
+    w.publish();
+    const live = w.state((s) => s.workflows[w.wf].publishedSnapshotId) as string;
+    w.state((s) => void (s.workflows[w.wf].onNodeFailure = "tell riley@acme.example"), true);
+    const off = JSON.stringify(liveOffApproval(w.f, w.play, snapshotOf(w.f, w.play)!, [], live));
+    expect(off).toContain("its onNodeFailure is");
+    expect(off).not.toContain("riley");
+  }, 60_000);
 });
 
 describe("what is live changes after gw has compared it once", () => {

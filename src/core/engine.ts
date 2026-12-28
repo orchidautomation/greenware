@@ -87,13 +87,16 @@ import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtif
 import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
+import { goOnWords } from "./typed-flags.ts";
+import { addressRule, hidingAddresses, sameCommand, refuseAddresses } from "./kept-addresses.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, readDraftValues, refreshOwedDocs } from "./owed.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos, playSettings, publishStop } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
+import { NEEDS_RULING_SAYS, REVIEW_SAYS } from "./reps-question.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { beforeRun } from "./kept-out.ts";
-import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
+import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrorsNow, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
 import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder, planNeverLive, unsaid } from "./gate-replan.ts";
@@ -671,8 +674,8 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       : blocked.length
       ? `Gate A: ${blocked.length} blocked requirement${blocked.length === 1 ? "" : "s"} (${blocked.map((r) => r.key).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
       : ruling
-        ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
-        : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
+        ? `Gate A: ${NEEDS_RULING_SAYS}${summary}`
+        : `Gate A: ${REVIEW_SAYS}${summary}`;
     const gold = keptReason ? [] : missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
     const prereqs = loadPrereqs(dir);
@@ -1080,12 +1083,14 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
-  refuseSecrets(d.comment, "--comment", d.vouched);
-  refuseAdvice(d.comment, "--comment");
-  return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
+  return hidingAddresses(f, ref, [d.comment], () => {
+    refuseSecrets(d.comment, "--comment", d.vouched);
+    refuseAdvice(d.comment, "--comment");
+    return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
+  });
 }
 
-function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): RulingOutcome {
+function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[]; vouched?: Vouched }): RulingOutcome {
   const play = loadPlay(f, ref);
   assertNotRetired(play, "accept findings");
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
@@ -1142,6 +1147,7 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   }
   const by = d.by ?? process.env.USER ?? "human";
   requireSubstance(d.comment, d.fix ? "Your ruling" : "Accepting findings");
+  refuseAddresses(f, play, addressRule(f, play), [d.comment], { nothing: d.fix ? "Nothing was sent back to Build" : "Nothing was accepted", again: sameCommand("accept", ref, `${d.fix ? ` --fix ${d.fix === "all" ? "all" : named.join(",")}` : ""}${goOnWords(d.vouched?.typed, "<…>")}`), vouched: d.vouched });
   const comment = d.comment.trim();
   // Only a finding the person named is ruled on: a --fix leaves every needs-a-human finding it doesn't name pending.
   const fixed = stopped.filter((x) => named.includes(x.id));
@@ -1976,7 +1982,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play), ...planListErrors(f, play)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...await repsPlanErrorsNow(f, play), ...planListErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a
@@ -2340,6 +2346,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   if (before.status === "done" || (before.status === "stopped" && !unfinishedMove(f, before))) throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
   requireSubstance(d.comment, "A stop comment");
+  refuseAddresses(f, before, addressRule(f, before), [d.comment], { nothing: `${refString(ref)} wasn't stopped`, again: sameCommand("stop", ref, d.force ? " --force" : ""), vouched: d.vouched });
   const by = d.by ?? process.env.USER ?? "human";
   const inspected = inspectRun(f, before);
   let reason: string | undefined;

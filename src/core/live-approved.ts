@@ -51,10 +51,12 @@ function orUnread(look: () => string[]): OffApproval {
   }
 }
 
-function workflowSettings(json: (args: string[]) => unknown, snap: SnapshotRecord): string[] {
+/** Said without anybody's address: the stop it ends up in is saved in the play's history. */
+function workflowSettings(root: string, json: (args: string[]) => unknown, snap: SnapshotRecord): string[] {
   const now = json(["workflows", "get", snap.workflowId]) as Record<string, unknown> | undefined;
   if (now?.id !== snap.workflowId) throw new FactoryError(`clay workflows get didn't return ${snap.workflowId}`);
-  return Object.entries(snap.workflowSettings ?? {}).filter(([k, was]) => !isDeepStrictEqual(set(now[k]), set(was))).map(([k, was]) => `its ${k} is ${text(now[k])}, not ${text(was)}`);
+  const [before, after] = [shownSettings(snap.workflowSettings ?? {}, root), shownSettings(now, root)];
+  return Object.entries(snap.workflowSettings ?? {}).filter(([k, was]) => !isDeepStrictEqual(set(now[k]), set(was))).map(([k]) => `its ${k} is ${text(after[k])}, not ${text(before[k])}`);
 }
 
 /** What in the draft's trigger and workflow settings isn't what was signed: read once more before a publish that waited is let through. */
@@ -67,7 +69,7 @@ export function draftOffApproval(f: Factory, play: PlayState, snap: SnapshotReco
       const keys = changedTriggerKeys(f, play, snap, edits, t.id, now);
       return keys.length ? [`the ${t.type} trigger ${t.id} changed (${keys.join(", ")})`] : [];
     }),
-    ...workflowSettings(json, snap),
+    ...workflowSettings(f.root, json, snap),
   ]);
 }
 
@@ -91,7 +93,7 @@ export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecor
     const known = new Set(approved.map((t) => t.id));
     // Clay keeps a companion next to a trigger that works by hand: nobody added it.
     for (const t of live.values()) if (!known.has(t.id) && t.triggerType !== "audience_manual") out.push(`a ${t.triggerType} trigger nobody approved is live (${t.id})`);
-    out.push(...workflowSettings(json, snap));
+    out.push(...workflowSettings(f.root, json, snap));
     for (const d of audienceFilterDrift(f, play, "publish")) {
       if (!d.includes(CUT_DRIFT)) throw new FactoryError(d);
       out.push(d.slice(0, d.indexOf(CUT_DRIFT) + CUT_DRIFT.length));

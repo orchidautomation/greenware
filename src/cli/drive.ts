@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { clayBinEnv } from "../clay/bin.ts";
+import { forget } from "../core/addresses.ts";
 import { advance, interruptCurrentRun, PlayBusyError, type RunStageOptions } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -197,6 +198,8 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
  * and exits 128+n, so the play never stays `running` with nobody behind it.
  */
 export async function runHere(f: Factory, ref: PlayRef, o: RunHereOptions = {}): Promise<PlayState> {
+  // What the person typed was saved or refused by now. A stage may write the same address, and nobody has to be asked about that.
+  forget();
   const ac = new AbortController();
   const handlers = (Object.keys(SIGNUM) as (keyof typeof SIGNUM)[]).map((sig) => {
     const h = () => {

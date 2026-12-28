@@ -281,7 +281,16 @@ function holdsOf(body: Raw): string[] {
       out.push(`${name} ${from.length ? `from ${from.join(", ")}` : short !== null ? `"${short}"` : value === undefined ? "from another step or the record" : "with a fixed value"}`);
     }
   }
-  for (const [key, what] of [["message", "the message"], ["repTask", "the rep task"]] as const) if (body[key] !== undefined) out.push(`${what} names ${refers(body[key]).join(", ") || "no field"}`);
+  if (body.message !== undefined) out.push(`the message names ${refers(body.message).join(", ") || "no field"}`);
+  // Clay names a rep task's inputs itself, and the step pins them: the settings name none.
+  if (isRecord(body.repTask)) {
+    const to = isRecord(body.repTask.assignee) ? body.repTask.assignee : {};
+    if (to.type !== "input" && (typeof to.userId === "string" || typeof to.userId === "number")) out.push(`the rep task goes to the Clay user ${oneLineOf(String(to.userId))}`);
+    const inputs = isRecord(body.inputSchema) ? (isRecord(body.inputSchema.properties) ? body.inputSchema.properties : body.inputSchema) : {};
+    for (const [name, x] of Object.entries(inputs)) if (isRecord(x) && typeof x.sourcePath === "string") out.push(`the rep task takes ${keyWords(name)} from ${oneLineOf(x.sourcePath)}`);
+    const named = refers(body.repTask);
+    if (named.length) out.push(`the rep task names ${named.join(", ")}`);
+  }
   return out.map((x) => x.slice(0, 200)).slice(0, 60);
 }
 
