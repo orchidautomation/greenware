@@ -2,7 +2,187 @@
 
 The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
-Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section below is also in the cookbook page `route-to-reps`, and the two must stay the same.
+It also leaves out who may get the work. Wherever the graph below hands something to a rep, put the steps of the next section in between: bring the owners of its three ways (`owner` of the account, `owner` of the lead, `new_owner`) together in one merge step, `owner_id`, and split again after **Anyone to get it?**. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over. **Find the rep** and **Rep active?** are then not needed. Say in `prereqs.json` where each of those owners comes from, which Greenware compares with the client's rep list: here `"ownerFrom": [{ "on": "crm", "field": "Account.OwnerId" }, { "on": "crm", "field": "Lead.OwnerId" }]`.
+
+## The steps every handoff goes through
+
+`<name>` stands for the id of the step with that name, and `<who.py>` for the text of that file, unchanged. A test builds exactly this and Build accepts it. In the plan's `## Graph` table, the last column says who gets what each step sends:
+
+```md
+| Node | Type | Goes to | Who gets it |
+|---|---|---|---|
+| Look them up | tool | [GREENWARE] who gets this | nobody |
+| [GREENWARE] who gets this | code | Anyone to get it? | — |
+| Create the task | tool | — | rep |
+```
+
+```json
+[
+  { "name": "[GREENWARE] who to look up", "nodeType": "code", "code": "<who.py>",
+    "outputSchema": {
+      "send_to": { "type": "string", "description": "CRM owner ID of the person who gets it, or empty" },
+      "send_to_email": { "type": "string", "description": "Work email of the person who gets it, or empty" },
+      "rep_name": { "type": "string", "description": "Name of the person who gets it, or empty" },
+      "took_over_from": { "type": "string", "description": "The owner who left, when somebody took over" },
+      "look_up": { "type": "string", "description": "CRM owner ID to look up" },
+      "reason": { "type": "string", "description": "Why nobody gets it, or empty" } },
+    "inputSchema": { "type": "object", "properties": { "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" } } },
+    "incomingEdges": [{ "sourceNode": "<Owner>" }] },
+  { "name": "Look them up", "nodeType": "tool",
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770", "actionKey": "salesforce-lookup-via-soql",
+      "inputMappingConfig": { "soql_query": { "type": "reference", "expression": "SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}' LIMIT 1" } } }],
+    "inputSchema": { "type": "object", "properties": { "look_up": { "type": "string", "sourceNodeId": "<[GREENWARE] who to look up>", "sourcePath": "$.look_up" } } },
+    "incomingEdges": [{ "sourceNode": "<[GREENWARE] who to look up>" }] },
+  { "name": "[GREENWARE] who gets this", "nodeType": "code", "code": "<who.py>",
+    "outputSchema": {
+      "send_to": { "type": "string", "description": "CRM owner ID of the person who gets it, or empty" },
+      "send_to_email": { "type": "string", "description": "Work email of the person who gets it, or empty" },
+      "rep_name": { "type": "string", "description": "Name of the person who gets it, or empty" },
+      "took_over_from": { "type": "string", "description": "The owner who left, when somebody took over" },
+      "look_up": { "type": "string", "description": "CRM owner ID to look up" },
+      "reason": { "type": "string", "description": "Why nobody gets it, or empty" } },
+    "inputSchema": { "type": "object", "properties": {
+      "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" },
+      "crm": { "type": "object", "sourceNodeId": "<Look them up>", "sourcePath": "$" } } },
+    "incomingEdges": [{ "sourceNode": "<Look them up>" }] },
+  { "name": "Anyone to get it?", "nodeType": "conditional", "conditionalMode": "rules",
+    "inputSchema": { "type": "object", "properties": { "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" } } },
+    "rulesConditionalConfig": { "rules": [{ "id": "someone", "name": "Someone", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["send_to"], "operator": "NotEqual", "value": "" }] } }] },
+    "incomingEdges": [{ "sourceNode": "<[GREENWARE] who gets this>" }] },
+  { "name": "Held: nobody to get it", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": context.get_input(\"reason\")}\n",
+    "outputSchema": { "status": { "type": "string", "description": "What became of the row" } },
+    "inputSchema": { "type": "object", "properties": { "reason": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.reason" } } },
+    "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "isDefaultRoute": true }] },
+  { "name": "Live run?", "nodeType": "conditional", "conditionalMode": "rules",
+    "inputSchema": { "type": "object", "properties": { "run_mode": { "type": "string", "sourceNodeId": "<Run mode>", "sourcePath": "$.run_mode" } } },
+    "rulesConditionalConfig": { "rules": [{ "id": "live", "name": "Live", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["run_mode"], "operator": "Equal", "value": "live" }] } }] },
+    "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "ruleId": "someone" }] },
+  { "name": "Would hand it over", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": \"test: \" + context.get_input(\"send_to\")}\n",
+    "outputSchema": { "status": { "type": "string", "description": "What became of the row" } },
+    "inputSchema": { "type": "object", "properties": { "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" } } },
+    "incomingEdges": [{ "sourceNode": "<Live run?>", "isDefaultRoute": true }] },
+  { "name": "Create the task", "nodeType": "tool",
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770", "actionKey": "create-object",
+      "inputMappingConfig": {
+        "object_type": { "type": "static", "value": "Task" },
+        "object_fields|OwnerId": { "type": "reference", "expression": "{{send_to}}" },
+        "object_fields|WhatId": { "type": "reference", "expression": "{{account}}" },
+        "object_fields|Subject": { "type": "reference", "expression": "Lookalike review: {{domain}}" } } }],
+    "inputSchema": { "type": "object", "properties": {
+      "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" },
+      "account": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.account" },
+      "domain": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.domain" } } },
+    "incomingEdges": [{ "sourceNode": "<Live run?>", "ruleId": "live" }] }
+]
+```
+
+**Another tool.** Only the field that says who gets it changes, and it is always pinned straight to **who gets this**:
+
+| Handoff | Field | Pinned to | When it is empty |
+|---|---|---|---|
+| Salesforce record | `object_fields\|OwnerId` | `$.send_to` | the record goes to whoever connected Salesforce [CRM] |
+| HubSpot task | `fields\|hubspot_owner_id` | `$.send_to` | a task that belongs to nobody [CRM] |
+| Slack message | `recipient`, with `recipientType` fixed at `email` | `$.send_to_email` | not known: nobody has seen what live Clay does |
+| Email, with whatever action the client has | the address field, which the plan names (`rep, in to`) | `$.send_to_email` | not known: no email action is recorded |
+
+So **Anyone to get it?** always stands on the only way in, for Slack as for a CRM. Build refuses a `rep` step without it.
+
+- **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
+- **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
+- **People** can have several companies in Clay, each with its own owner. Under a people trigger the person's own fields are in `$.fields`, and `$.accounts` lists companies as `[{ "id": 123456789 }]`, in some runs with a `name`: Clay's own record ID, never the CRM's, and no owner and no domain. Look every one up in Audiences by that record ID (Repeat the lookup over `accounts`), read the owner field there, bring them together in one code step, `Owner`, that gives `owner_ids` (an array, so its `outputSchema` is JSON Schema), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, and different owners hold them. A company without an owner is an empty text and doesn't count; one that couldn't be read is `None` and holds the person, because it may be anybody's. The two steps are below. It isn't proven that Clay lists all of a person's companies in `accounts`, so test someone who is known to have two. The step holds whatever isn't an owner ID, and says what it got. Build refuses `accounts` itself or its IDs as the owner, `accounts[0]` in a pin or in code, one lookup that runs once (by the person's domain, say), a single owner, a **who gets this** for each company, and one that repeats.
+- **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
+- **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
+- **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
+- **Every other step** keeps its own recipient: a digest is `fixed: <channel>`, an email to the prospect is `the prospect`, a webhook or a CRM field is `a system: <name>`. The gates show what it really uses, and say so when that is the record's owner and nobody checked it.
+- **A tool whose recipient field isn't in the table above** needs the plan to name the field, as the action calls it: `rep, in to`, `the prospect, in to`, `a system: hooks.example, in url`. Build then checks that field, and the gates show it alone. Without it the step is shown with every field and a warning, and no tested row counts for the rep. A fixed value is never shown in full, because it may be a key: only an email address, a channel or user id, or a web address cut to its host.
+- **A Clay rep task** goes to a Clay user, whom the list doesn't hold: `a Clay user`, or `fixed: <person>` for one of them.
+- **Outreach**: `owner_id` of `outreach-create-task` takes Outreach's own number for a user, which the list doesn't hold. Hand it to the rep in Slack or the CRM, or name one user: `fixed: <number>`.
+- **A called function** that sends takes `send_to` or `send_to_email` as an input and sends to that alone. It never looks the owner up again.
+
+### The owners of a person's companies
+
+The field here is `sfdc_owner_id`; use the one the plan names, its id and then its display name, because Clay gives a looked-up record's fields by display name. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `__entity_id__` is a record's own ID, and one lookup takes one. Clay declares no output for it: `result.records` is where Clay's guide reads the answer [assumed]. No record, more than one, or an answer in another shape counts as a company that couldn't be read, so the person is held and never sent to a guess. If every tested person is held, look at where a run has the records.
+
+```json
+[
+  { "name": "Read each company", "nodeType": "tool", "listMode": true, "listFailureMode": "ignore_errors",
+    "listEntriesRef": { "sourceNodeId": "<trigger>", "path": "$.accounts" },
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "<package>", "actionKey": "lookup-in-audiences",
+      "inputMappingConfig": { "entityType": { "type": "static", "value": "ACCOUNT" },
+        "fields|fieldsToFilterBy": { "type": "static", "value": ["__entity_id__"] },
+        "fields|__entity_id__": { "type": "item", "path": "$.id" } } }],
+    "incomingEdges": [{ "sourceNode": "<trigger>" }] },
+  { "name": "Owner", "nodeType": "code", "code": "<owner.py>",
+    "outputSchema": { "type": "object", "properties": { "owner_ids": { "type": "array" } }, "required": ["owner_ids"] },
+    "inputSchema": { "type": "object", "properties": {
+      "accounts": { "type": "array", "sourceNodeId": "<trigger>", "sourcePath": "$.accounts" },
+      "read": { "type": "array", "sourceNodeId": "<Read each company>", "sourcePath": "$.results" } } },
+    "incomingEdges": [{ "sourceNode": "<Read each company>" }] }
+]
+```
+
+```python
+OWNER_FIELD = ["sfdc_owner_id", "Salesforce Owner ID"]  # its id, then its display name
+
+
+def handler(context):
+    accounts = context.get_input("accounts") or []
+    read = context.get_input("read") or []
+    owners = []
+    for found in read:
+        # None: this company couldn't be read, so the person is held. "": it was, and it has no owner.
+        owner = None
+        result = found.get("result") if isinstance(found, dict) else None
+        records = result.get("records") if isinstance(result, dict) else None
+        for record in records if isinstance(records, list) and len(records) == 1 else []:
+            fields = record.get("fields") if isinstance(record, dict) else None
+            held = [fields[name] for name in OWNER_FIELD if name in fields] if isinstance(fields, dict) else []
+            if held:
+                owner = held[0] or ""
+        owners.append(owner)
+    return {"owner_ids": owners + [None] * (len(accounts) - len(read))}
+```
+
+Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same. It leaves out the steps above: in a play that hands work to the client's reps, the owners it finds go into **who to look up** and **who gets this**, and its tasks and leads bind `{{send_to}}` where it says `{{owner}}` or `{{new_owner}}`.
+
+## Each account's latest won new-business deal, with its owner
+
+For a play that starts from won deals: which account, when it closed, and who owns the deal. SOQL can't return one deal per account together with its owner, so the query sorts and a code step keeps the first. Run it once, not once per record.
+
+```sql
+SELECT Id, Name, AccountId, Account.Name, Account.Website, CloseDate, Owner.Id, Owner.Name, Owner.Email, Owner.IsActive FROM Opportunity WHERE IsWon = true AND RecordType.DeveloperName = 'New_Business' AND CloseDate = LAST_N_DAYS:45 ORDER BY CloseDate DESC, Id LIMIT 500
+```
+
+- **`New_Business` is a guess until someone confirms it.** Each Salesforce names its own record types, and some mark new business in `Type` or in a field of their own. The deal type in Clay's synced deals (`opportunity_type`) is whatever the client mapped: a record type's ID, its label, or `Type`. An ID (`012…`) goes in `RecordTypeId = '…'`, which takes nothing else; a label such as `New Business` is no `DeveloperName`. To see the names: `SELECT DeveloperName, Name FROM RecordType WHERE SobjectType = 'Opportunity' AND IsActive = true`.
+- `LAST_N_DAYS:45` counts today, and `CloseDate` takes no quotes.
+- An empty answer means no such deal or a wrong name, so check it against the won deals Clay has synced before reading it as "no wins".
+
+The code step takes the query's whole output, `$`, as `deals`, and starts with the shared code below:
+
+```python
+# Latest win per account
+def handler(context):
+    won = rows(context.get_input("deals"))
+    if len(won) >= 500:
+        raise ValueError("500 deals came back, so older ones may be cut off: shorten the window")
+    latest, held = {}, []
+    for deal in won:
+        first = latest.setdefault(deal["AccountId"], deal)
+        same_day = first["CloseDate"] == deal["CloseDate"] and (first["Owner"] or {}).get("Id") != (deal["Owner"] or {}).get("Id")
+        if same_day and first["AccountId"]:
+            held.append({"account": deal["AccountId"], "reason": "two owners won a deal there on the same day"})
+    unsure = {h["account"] for h in held}
+    picked = []
+    for account, deal in latest.items():
+        owner, reason, check = owned(deal, "Name")
+        if not account:
+            held.append({"account": "", "reason": f"the deal {deal['Name']} ({deal['Id']}) has no account"})
+        elif reason:
+            held.append({"account": account, "reason": f"{reason}: {check}"})
+        elif account not in unsure:
+            picked.append({"account": account, "website": deal["Account"]["Website"], "closed": deal["CloseDate"], "owner": owner, "email": deal["Owner"]["Email"]})
+    return {"picked": picked, "held": held}
+```
 
 ## The graph
 
@@ -37,23 +217,23 @@ Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule 
 A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
 
 ```sql
-SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
+SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain_soql}}%' LIMIT 50
 ```
 
 **Find open leads** does the same and selects the lead's own owner:
 
 ```sql
-SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain_soql}}%' AND IsConverted = false LIMIT 50
 ```
 
 An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
 
 ```sql
-SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain_soql}}' LIMIT 50
 ```
 
 ```sql
-SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain_soql}}' AND IsConverted = false LIMIT 50
 ```
 
 **Find the rep** reads whether your rule's rep still works there:
@@ -67,14 +247,14 @@ SELECT Id, IsActive FROM User WHERE Id = '{{new_owner}}'
 **Find open account task** and **Find open lead task** look for the task an earlier run made. A lead's task hangs on `WhoId`, an account's on `WhatId`:
 
 ```sql
-SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
 ```sql
-SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
-`{{domain}}` here is what **Clean the domain** returned, never the raw input. No name goes into a query, so an apostrophe can't break one.
+`{{domain_soql}}` is what **Clean the domain** returned, never the raw input, after `soql()`. Every text value goes through that function before it enters a query: an apostrophe or a backslash left as it is can break the query, or change what it finds. The other values here are IDs a step has checked.
 
 ### The code
 
@@ -97,6 +277,10 @@ def host(text):
     """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
     m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
     return m[1] if m else None
+
+def soql(text):
+    """Text for a quoted value in a query: a backslash goes before each backslash, then before each apostrophe."""
+    return str(text or "").replace("\\", "\\\\").replace("'", "\\'")
 
 def home(text):
     """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
@@ -156,7 +340,7 @@ def owned(record, name):
 # Clean the domain
 def handler(context):
     domain = own(context.get_input("domain"))
-    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
+    return {"ok": bool(domain), "domain": domain or "", "domain_soql": soql(domain), "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
 ```
 
 ```python
@@ -254,5 +438,13 @@ def handler(context):
 - **Why it is held** is a merge step. `reason` is the first that isn't empty from the four code steps, else "the rep your routing rule gives it is not active". `check` is the records to look at, else "nothing to open in the CRM".
 - **Tell the team** posts `{{company}} ({{domain}}): {{reason}}. Check: {{check}}`, with the domain as the row gave it.
 - **Mark as told** writes the reason to the company's own field in Audiences, so held companies can be counted by reason. Clear the field to be told again.
+
+**Before each write outside Clay, add a live-run check**, or no test may run the draft. Those are the three create steps and **Tell the team**; **Create task for the new lead** follows **Create lead**, so one check covers both.
+
+1. Start with a merge step, **Set run mode**, that fixes `run_mode` at `test`. `golive.md` changes that one value to `live`.
+2. Before each write put a rules step, **Live run?** and the write's name, with one rule: `run_mode` `Equal` `live`. Wire the write to that rule's route, and the default route to a step that only notes the test.
+3. The three code steps that choose a branch name the step they lead to, so name the check there: `context.transition_to("Live run? Create account task", "new")`.
+
+A test then decides every branch and stops at the check.
 
 Leave the workflow's `onNodeFailure` unset. A failed step then fails the run where you can see it, nothing after it is written, and a rerun picks up what is missing.

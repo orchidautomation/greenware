@@ -12,6 +12,29 @@ function allowedTools(skill: string): string[] {
   return line ? line.slice("allowed-tools:".length).split(/,\s*(?=\w+(?:\(|,|$))/).map((s) => s.trim()) : [];
 }
 
+// The page a person reads before they trust a skill: each row's list, up to its first full stop, is that skill's allowed-tools.
+test("the docs' table of what each skill runs without asking is each skill's own allowed-tools", () => {
+  const page = readFileSync(join(SKILLS, "..", "..", "docs", "cookbook", "11-claude-code-skills.md"), "utf8");
+  const rows = page.split("\n").flatMap((line) => {
+    const cells = /^\| `(greenware[\w-]*)` \| .* \| ([^|]*) \|$/.exec(line);
+    return cells ? [[cells[1]!, cells[2]!.split(/\. /)[0]!] as const] : [];
+  });
+  expect(rows.map(([skill]) => skill).sort()).toEqual(readdirSync(SKILLS).sort());
+  /** The command without its flags and what may follow it: `Bash(gw inbox --client *)` is `gw inbox`. */
+  const command = (x: string) => x.replace(/ (?:\*|--\w).*$/, "");
+  for (const [skill, listed] of rows) {
+    const named = [...listed.matchAll(/`([^`]+)`|\b(Read|Edit|Write)\b/g)].map((m) => command(m[1] ?? m[2]!));
+    const allowed = allowedTools(skill).map((x) => command(/^Bash\((.*)\)$/.exec(x)?.[1] ?? x.replace(/\(.*$/, "")));
+    expect([skill, [...new Set(named)].sort()]).toEqual([skill, [...new Set(allowed)].sort()]);
+  }
+});
+
+test("the two skills that work on a client's CLAUDE.md say the same about editing it", () => {
+  const rule = (skill: string) => /Edit `clients\/<id>\/CLAUDE\.md` only for .*? never an edit to this file\./.exec(readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8"))?.[0];
+  expect(rule("greenware-client")).toBeString();
+  expect(rule("greenware-guide")).toBe(rule("greenware-client")!);
+});
+
 test("no skill pre-approves a person-only confirmation: gw client login, suppression or any gw client wildcard", () => {
   for (const skill of readdirSync(SKILLS)) {
     for (const pattern of allowedTools(skill)) {
@@ -26,6 +49,24 @@ test("no skill pre-approves a gate decision, or a command that needs the user's 
       expect(pattern, `${skill}: ${pattern}`).not.toMatch(/^Bash$|Bash\(gw \*|gw (approve|reject|accept|reopen|todo|retry|run|stop|action)\b/);
     }
   }
+});
+
+test("the idea skill reads only plays unasked, and can't take every default or forget a saved answer", () => {
+  const tools = allowedTools("greenware-idea");
+  expect(tools.filter((x) => x.startsWith("Read"))).toEqual(["Read(//**/plays/**)"]);
+  expect(tools.join(" ")).not.toMatch(/grep|Grep|Glob/);
+  for (const skill of readdirSync(SKILLS)) {
+    const all = allowedTools(skill).join(" ");
+    expect(all, skill).not.toContain("gw client precedent *"); // --forget deletes
+    expect(all, skill).not.toContain("gw answer"); // a pattern can't leave out --standing or --defaults after its `*`
+  }
+});
+
+test("every skill, and the maestro, sends an answer with the print of the question it asked from (ORCHID-764)", () => {
+  const texts = [...readdirSync(SKILLS).map((s) => [s, readFileSync(join(SKILLS, s, "SKILL.md"), "utf8")] as const), ["maestro", readFileSync(join(import.meta.dir, "..", "src", "herdr", "maestro.ts"), "utf8").replaceAll("\\`", "`")] as const];
+  const answers = texts.flatMap(([name, text]) => [...text.matchAll(/gw answer \S+ Q(?:n|\d|<n>)[^`&]*/g)].map((m) => [name, m[0]] as const));
+  expect(new Set(answers.map(([name]) => name))).toEqual(new Set(["greenware-guide", "greenware-idea", "greenware-inbox", "maestro"]));
+  expect(answers.filter(([, command]) => !/--expect '?</.test(command))).toEqual([]);
 });
 
 test("the client skills keep the safe client subcommands and tell Claude to hand a workspace mismatch to the user", () => {
@@ -45,7 +86,7 @@ const DOCS = [join(import.meta.dir, "..", "docs", "cookbook", "11-claude-code-sk
 
 function gwReferences(text: string): string[] {
   const refs = new Set<string>();
-  for (const m of text.matchAll(/`(gw [^`]+)`/g)) refs.add(m[1]!);
+  for (const m of text.matchAll(/`(gw [^`]+)`/g)) for (const one of m[1]!.split(" && ")) if (one.startsWith("gw ")) refs.add(one);
   for (const m of text.matchAll(/Bash\((gw [^)]+)\)/g)) refs.add(m[1]!.replace(/ \*$/, ""));
   return [...refs];
 }

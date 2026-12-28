@@ -6,7 +6,9 @@ After Launch, in `$W/factory`:
 gw client add acme --domain acme.com --workspace-id ws_demo
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
 gw answer acme/lookalikes-01 --defaults
+gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"
+gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards
 gw status
 ```

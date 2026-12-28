@@ -7,7 +7,6 @@ import { addResource, loadResources, type ResourceKind } from "../src/clay/resou
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, PlayBusyError } from "../src/core/lease.ts";
@@ -16,7 +15,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { planExistingAudienceIds } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, decideRead as decideGate, fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -30,13 +29,13 @@ afterEach(() => {
 });
 
 const calls = () => (existsSync(join(t.f.root, "clay-calls.txt")) ? readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n").slice(1) : []);
-const mutations = () => calls().filter((c) => !/^(whoami|workflows get|workflows triggers list|audiences fields segments)/.test(c));
+const mutations = () => calls().filter((c) => !/^(whoami|workflows (list|get)|functions list|workflows triggers list|audiences fields segments)/.test(c));
 
 /** A live factory with a fake Clay: `cases` answers commands by their first two words. */
 function setup(cases = "") {
   t = tempFactory();
   t.f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, cases);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `${cases}\n${NOTHING_LIVE}`);
   const client = loadClient(t.f, "acme");
   const play = createPlay(t.f, "acme", "scratch work", { id: "scratch-01" });
   const owner = createPlay(t.f, "acme", "another play", { id: "owner-01" });
@@ -73,10 +72,10 @@ test("the function-publish guard follows the target's owner, whichever play the 
   const { f, play, owner, own } = setup();
   savePlay(f, { ...loadPlay(f, owner), deliverable: "function" });
   own("workflow", "wf_fn", owner);
-  const named = runPersonAction(f, play, ["workflows", "groups", "publish-as-function", "wf_fn", "wfg_1"], true, { acknowledgeUnowned: ["wf_fn"] });
+  const named = agreeing((agreed) => runPersonAction(f, play, ["workflows", "groups", "publish-as-function", "wf_fn", "wfg_1"], true, { acknowledgeUnowned: ["wf_fn"], agreed }));
   expect(named.exitCode).toBe(77);
   expect(named.stderr).toContain("function_publish_denied");
-  const own_ = runPersonAction(f, owner, ["workflows", "groups", "publish-as-function", "wf_fn", "wfg_1"], true);
+  const own_ = agreeing((agreed) => runPersonAction(f, owner, ["workflows", "groups", "publish-as-function", "wf_fn", "wfg_1"], true, { agreed }));
   expect(own_.stderr).toContain("function_publish_denied");
   expect(mutations()).toEqual([]);
 });
@@ -144,7 +143,7 @@ test("a schedule that can't be paused is reported as active and still recorded",
 });
 
 test("retire previews pausing the play's signals and pausing its schedules, and keeps its alerts with their workflow", () => {
-  const { f, play, own } = setup();
+  const { f, play, own } = setup(`"workflows alerts") echo '{"data":[{"id":"war_a","name":"war_a"}]}';;`);
   setStatus(f, play, "stopped", "done");
   own("signal", "td_a", play);
   own("schedule", "sch_a", play);

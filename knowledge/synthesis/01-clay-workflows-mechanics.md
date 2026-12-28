@@ -72,8 +72,8 @@ Some Clay plans don't include Audiences from the CLI, MCP or API: every `clay au
 | Atom | With Audiences | Without Audiences |
 |---|---|---|
 | Source (what a run starts from) | segment or segment schedule | `csv` trigger (`clay workflows triggers csv run`, rows from a CRM export), `webhook` (the CRM or another tool POSTs each record), `schedule`, or Find leads where enabled |
-| Suppression | a suppression segment, or a house suppression function that reads one | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; output `suppressed`, `key`) |
-| Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`). A connected CRM, sequencer or Slack action may also receive them |
+| Suppression | a suppression segment, or a house suppression function that reads one; and, when the play reaches people, a step for every saved factory list, as on the right | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; outputs `clear`, `suppressed`, `reason`, `key`; only `clear` True goes on) |
+| Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`: a row per live run, a column per field the node returns; test runs left out). A connected CRM, sequencer or Slack action may also receive them |
 | Holdouts | `gw client gold --audience` | `gw client gold <client> <name> --csv <CRM export>` |
 | Prerequisites | `[GREENWARE]` fields and segments in `prereqs.json` | none: `prereqs.json` lists no fields or audiences |
 
@@ -81,7 +81,7 @@ In `plan.md`, the `## Audiences` table then uses roles `source`, `suppression` a
 
 ### 1.3b DSL and saved audience filters
 
-Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. A segment play stores the same pair in `segment.json` (`query` and `filter`); the engine runs the same count and sample checks after Spec and again at Gate A. Use `select from` instead of `count from` with `search-ids`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
+Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. A segment play stores the same pair in `segment.json` (`query` and `filter`); the engine runs the same count and sample checks after Spec and again at Gate A. Use `select from` instead of `count from` with `search-ids`. Leave values out with `field not_in ("x")` or `not (field in ("x"))`, which also count blanks; Clay refuses `field not in ("x")`. On a yes/no field `= false`, `!= true` and `is_null` count the same records, so a stored "no" can't be told from a blank: a rule that must leave people out tests `= true`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
 
 | Relationship | DSL | AST twin |
 | --- | --- | --- |
@@ -91,7 +91,9 @@ Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cu
 
 Discover the opaque activity type ID with `gw clay audiences activities summary` or `list`. Activity types are lowercase (`meeting`, `call`), sources uppercase (`--sources GONG`, not `gong`). Signal DSL selectors use snake case (`job_post`, `new_hire`, `news`); signal API types are `JobPost`, `NewHire`, `News`. Underlying `sig_…` watch IDs come from `signal.id`, not the `td_…` trigger ID. Within one `exists(...)`, all conditions must match the same related row; `not exists` includes a parent with no related rows. A company-root count measures companies, not deals, activities or events.
 
-For ordinary people/company fields, AST paths are `["contact_entity_field_values","field","<id>"]` with `CONTACT` or `["account_entity_field_values","field","<id>"]` with `ACCOUNT`. Root the filter at a `GroupOp` and omit UI-only node IDs. Use `search-count --entity-type … --filter …` and spot-check IDs against the DSL; Gate A rechecks both before setup writes. Support for **ad hoc** AST search is broader than support for saving an audience: activity collections, negative quantifiers and compound signal predicates may not be savable. Check `gw clay audiences create --help` and the official [Audiences AST guide](https://github.com/clay-run/agent-plugins/tree/main/clay/skills/audiences). If a saved AST can't match the DSL, surface the blocker or get approval for a different live design that enforces the same cut. Never quietly freeze the matching domains or drop an exclusion.
+**`not` and blanks in the DSL** (seen in live Clay, CLI 1.39.0). `industry not_in ("x")`, `not industry in ("x")` and `not (industry in ("x"))` work; a `not` between the field and `in` is a parse error ("Expected comparison operator but got NOT"). On a text field those three and `industry != "x"` count the records whose field is blank; add `industry is_not_null and` to leave them out. On a **yes/no field** a stored no and a blank are the same: `= false`, `!= true` and `is_null` count the same records, `= true` and `is_not_null` count the same records, and `= false and is_not_null` counts 0. So only `= true` is a safe test for an opt-out or a customer, and nothing can show the blank ones apart: say "no, or not filled in". In a filter, `True` and `False` add up to everybody, and on a date `Before` and `After` leave blanks to `Empty`. Dropdown fields weren't checked. Count large groups one or two at a time: five counts at once over several hundred thousand people all failed with "Internal server error". A count that failed is unknown, never 0.
+
+For ordinary people/company fields, AST paths are `["contact_entity_field_values","field","<id>"]` with `CONTACT` or `["account_entity_field_values","field","<id>"]` with `ACCOUNT`. Root the filter at a `GroupOp` and omit UI-only node IDs. Compare with one value per condition: Clay's help describes a list of values only for `ContainAny` (and `NotContainAny` inside a topic-intent reading). `{"operator":"NotEqual","value":["a@x.com","b@x.com"]}` may leave nobody out, and Plan refuses it; write two `NotEqual` conditions in one `And` group. Use `search-count --entity-type … --filter …` and spot-check IDs against the DSL; Gate A rechecks both before setup writes. Support for **ad hoc** AST search is broader than support for saving an audience: activity collections, negative quantifiers and compound signal predicates may not be savable. Check `gw clay audiences create --help` and the official [Audiences AST guide](https://github.com/clay-run/agent-plugins/tree/main/clay/skills/audiences). If a saved AST can't match the DSL, surface the blocker or get approval for a different live design that enforces the same cut. Never quietly freeze the matching domains or drop an exclusion.
 
 ### 1.4 Product facts (from Clay's blog)
 
@@ -113,7 +115,7 @@ General rules for every node:
 - Update with `nodes update <wf> <nodeId> --input …`. **Only the fields you send change**, but `incomingEdges` is a **full replacement**: an edge you omit, including the trigger edge, is silently removed. To send a node back for editing, take `.node` from `nodes get`, not the whole envelope; sending the envelope is a `validation_error`. `null` clears a field.
 - In Clay, a person can delete a node with `nodes delete <wf> <nodeId>`. Edges are cleaned up server-side and the result lists `affectedNodeIds`. Greenware's agents can't delete nodes.
 - Test one node with `nodes test <wf> <nodeId> --source-run <runId>` and/or `--inputs <json>`. This is a **partial run**: only that node executes, nothing downstream runs, and it returns at once. Never use it to recover failed runs.
-- Clay CLI 1.32: `nodes test <wf> <nodeId> --source-run <runId> --from-here` runs that node **and its downstream path** on the current draft, reusing the source run's saved upstream results (new or unexecuted nodes resolve their mappings from those results). After fixing one node, this re-tests what it feeds without re-paying for the nodes above it. It needs `--source-run` and takes no `--inputs`. `gw clay` prices every node on the path and refuses a path with a node that can write outside Clay (`downstream_writes_outside`).
+- Clay CLI 1.32: `nodes test <wf> <nodeId> --source-run <runId> --from-here` runs that node **and its downstream path** on the current draft, reusing the source run's saved upstream results (new or unexecuted nodes resolve their mappings from those results). After fixing one node, this re-tests what it feeds without re-paying for the nodes above it. It needs `--source-run` and takes no `--inputs`. `gw clay` prices every node on the path and refuses a path with a node that can write outside Clay (`test_writes_outside`), even one behind a live-run check: the source run's values, not the draft's, decide its routes.
 - After every write, read back with `nodes get` or `graph get --mode full` to confirm the change persisted.
 - Mermaid shapes in `clay workflows diagram`: trigger = stadium, agent = rectangle, tool = rounded, code = subroutine, conditional = diamond, map/fork/join = hexagon, reduce = cylinder, collect = circle.
 
@@ -166,6 +168,19 @@ Source: `WF/account-agents.md`.
 - **No Repeat or list mode.** Model and variables are platform-managed: never set or name the model.
 - `accountId` is auto-wired from a single upstream accounts audience trigger. Otherwise wire it ref-only to the **numeric Audiences account id**: usually `$.fields.id`, or `$.id` on flattened schemas. Read the trigger's `outputSchema` before choosing. An `inputSchema` update replaces the whole schema.
 - `upgrade-to-account-agent` is **one-way**. The only way back is a snapshot restore.
+
+### 2.3a Where a step gets deal facts
+
+**Look up in Audiences (`lookup-in-audiences`) never tells a step about deals.** `entityType` is only `CONTACT` (people) or `ACCOUNT` (companies), and `dataToInclude` offers only `fields`, `signals`, `related_ids` and `connectedSources` (all of them when none is selected; read from Clay's own settings of the step, CLI 1.39.0). There is no section for deals: no stage, won or lost, date, amount or owner. What `related_ids` holds isn't recorded, so it can't carry a rule about deals. Neither can a lookup limited to a saved audience (`segmentFilters|segmentIds`, §2.4): who is in it is as old as that audience's last refresh.
+
+A deal fact (an open deal, the date of the latest won deal, its stage, type or owner) comes from one of these. Take the first that fits, and name it in the plan:
+
+1. **The audience the trigger runs on**, when the cut decides it: `opportunities.exists(…)` (the saved filter's leaves are in §1's table of cuts). Whoever enters has the deal, or has no open one, and no step reads it again. It speaks for the record that enters, not for another company a step finds later.
+2. **A company field that sums the deals up** (the latest won close date, how many deals are open), once Research has profiled it: how often it is filled, and what a blank means. A trigger or a lookup can read it like any field.
+3. **An account agent under an Audiences trigger** (§2.3): Clay documents that it reads its account's opportunities. Use it to sum up or judge. A rule on a date, or on open or closed, needs 1, 2 or 4.
+4. **A read-only Salesforce query** on `Opportunity` in the run (07b), when Salesforce is connected. It can use action credits, so say so when the person asked for a free check.
+
+When none of them is there, it is a question at Clarify or an open decision at Gate A, with the choices in plain words (sync a field, allow the Salesforce read, a list of companies taken at build time that gets old). Never plan a step in the hope that it returns deals, with Build to find out: that play stops after the person approved it.
 - Always add a downstream Write to Audiences for its outputs. Under a people trigger, write account results to `entityType: ACCOUNT` with `lookupFields|id` = the associated account id.
 - `auth_forbidden` from these commands is ambiguous: it can mean missing edit access or that the capability is missing. Read the message.
 
@@ -279,7 +294,7 @@ Source: `WF/SKILL.md`, `CLI §workflows code test`, `WF/data-passing.md` Method 
 - Runtime limits: Python **standard library only**, **no network**, **1 second**. Unavailable modules include `socket`, `http`, `urllib.request`, `subprocess`, `threading`, `asyncio`, `logging`, `pathlib` and `zoneinfo`. Use `print()` instead of logging and a fixed UTC offset instead of zoneinfo.
 - **Capabilities (ORCHID-438, GitHub #201):** the handler can call only `context.get_input("name")` and, in a conditional's code mode, `context.transition_to("Dest","branch")`. It cannot read the workflow run id, reach the network, touch a filesystem, start a subprocess or write Clay table rows. Anything a contract needs a code node to record must arrive through `inputSchema`; an assertion that needs one of those capabilities directly fails Plan, naming the node.
 - Inputs are `inputSchema` properties with `sourceNodeId` and `sourcePath` and types `string`, `number`, `boolean`, `array` or `object`. `"$"` selects a node's whole output. Pin each input from the node that **produced** it. Never thread one accumulating state object from code node to code node.
-- `outputSchema`: use flat fields, which are all required and non-null, or JSON Schema, which supports `required`. At run time Clay enforces type, required, number min and max, and array min and max items. It stores `format`, `enum`, `pattern`, `minLength`, `maxLength` and `additionalProperties` but does not enforce them. Nullable unions such as `["string","null"]` are unsupported.
+- `outputSchema`: use flat fields, which are all required and non-null, or JSON Schema, which supports `required`. A flat field is `"answer": { "type": "string", "description": "the answer" }`, with one of the flat types of 2.2: Clay refuses `"answer": "string"`, a field without a description, and `array` or `object`, which need JSON Schema (seen on CLI 1.39.0). At run time Clay enforces type, required, number min and max, and array min and max items. It stores `format`, `enum`, `pattern`, `minLength`, `maxLength` and `additionalProperties` but does not enforce them. Nullable unions such as `["string","null"]` are unsupported.
 - Test before you save. The command exits 0 even on failure, so branch on the JSON:
   ```bash
   clay workflows code test --file handler.py --inputs sample.json --output-schema outputs.json \
@@ -448,6 +463,7 @@ jq '{resourceId, workflowNodeId}' created-trigger.json
 - Several segment triggers may share **one trigger node** when they have the same type and the same outgoing edge. Scheduled triggers must also share the schedule. Pass `workflowNodeId` to share a node. Never mix `audience_segment` and `audience_scheduled` on one node.
 - `batchProcessing: {"batchSize": n}` on `audience_scheduled` makes each run process the next n unprocessed members and then auto-pause. `null` reruns the **whole segment** on every run. Read it back with `triggers get` and quote the `batchSize` before publishing. Turning batching back on after `null` normally reruns everyone, so treat that as a full-segment cost.
 - Audience triggers expose record fields under `$.fields.*`, or `$.*` when flattened. Read `triggers get` and its `outputSchema`.
+- A people trigger gives `{ "fields": {…}, "accounts": [{ "id": 123456789 }] }`, in some runs with a `name` beside the `id`. `id` is Clay's own record ID of a company the person belongs to, not the CRM's. There is no owner, domain or other company field: look the company up in Audiences by that ID. Not proven: that `accounts` lists all companies of a person who has several.
 
 **Scheduled** (`CLI §workflows triggers create`):
 - `scheduleConfig` takes one of two shapes:
@@ -470,7 +486,7 @@ Source: `CLI §workflows test-data *`.
 |---|---|---|
 | `test-data list <wf> [--trigger]` | Show the dataset rows | Row `origin`: `search`, `csv`, `record`, `run`, `ai`, `manual` |
 | `test-data seed <wf> [--trigger]` | Fill an **empty** dataset once from the source | About 10 search hits (may spend search credits), the first CSV rows, the first segment records, or **AI rows** for manual and webhook triggers. `seeded:false` with empty data means the source found nothing. |
-| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". An `audience_signal` trigger's real events are added by a person with `gw test-data <client>/<play> add --signal-event <file>`, never by a stage. |
+| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** Give no `origin`: Greenware refuses a stage's row that says it is real. `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". An `audience_signal` trigger's real events are added by a person with `gw test-data <client>/<play> add --signal-event <file>`, never by a stage. |
 | `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with one row:** Greenware refuses more until a run of the draft has finished. Can need approval. |
 | `gw test-data <client>/<play> delete --rows … --confirm` | A person removes named rows from their draft | Verify asks the person and reads the dataset back. Clay may ask for its own approval. |
 
@@ -535,7 +551,7 @@ Source: `WF/data-passing.md`.
 - **Rep task:** `$.result.taskId`, `.status`, `.created`, `.assigneeUserId`, `.dueAt`, plus `.notes` and `.transcript` for completed calls.
 - **Classify:** `$.result.categoryId`, `$.result.usedUncertain`.
 - **Write to Audiences / Update Audiences:** `$.result.entityId`. Enroll in sequence needs exactly this path, not `$.result`.
-- **Look up in Audiences:** `$.result.records[0].fields.id`. It declares no output schema, and its result list can be empty.
+- **Look up in Audiences:** `$.result.records[0].fields.id`. It declares no output schema, and its result list can be empty or hold several records, so code that needs one record checks that there is exactly one and holds the row otherwise. A record's `fields` go by display name (`Salesforce Owner ID`, not `sfdc_owner_id`), so read a field by either. For an opt-out read every record in the list, never only `records[0]`, and set `limit` to 50: the default is 5 (`08-opt-outs.md`).
 - **Function call:** `$.result.<publishedOutput>`.
 - **Agent:** its `outputSchema` fields at `$.<field>`, as in the data-passing example. [inferred: agent outputs are not wrapped in `result`. Confirm with `runs get --verbose`.]
 - **Schema validation:** a malformed schema is rejected on write. Only code and merge nodes check values at run time. Removing an output field does **not** fail validation on downstream references; they resolve to nothing at run time. Do a full graph read before removing an output field.
@@ -619,7 +635,7 @@ gw clay workflows nodes test <wf> <nodeId> --inputs inputs.json          # parti
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId>
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId> --from-here   # node + downstream path, upstream reused
 
-# ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
+# ── 11. Full draft run on a REAL record (refused if it could reach a write outside Clay: put a live-run check before it) ──
 gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
 #   or: gw clay workflows runs test <wf> --inputs real-record.json
 #   an audience member: gw clay workflows test-data add <wf> --trigger <trg> --rows '[{"recordId":8814}]' first
@@ -1037,6 +1053,32 @@ Write to Audiences for the fit branch (`write-fit.json`). Field ids here are ill
       "recordFields|org_name": { "type": "reference", "expression": "{{org_name}}" },
       "recordFields|icp_category": { "type": "reference", "expression": "{{icp}}" } } }],
   "incomingEdges": [{ "sourceNode": "RT", "ruleId": "icp_fit" }] }
+```
+
+To read one record from Audiences instead (`find-account.json`), use `lookup-in-audiences` of the same package. A record's own ID is the field `__entity_id__`, for companies (`ACCOUNT`) and people (`CONTACT`) alike, and it has no input named `id`. Optional: `segmentFilters|segmentIds`, `signalDaysLookback` (1 to 180, default 90), `dataToInclude`, and `limit` (default 5, at most 50). One lookup takes one ID, so several records need a Repeat. It never returns deals: see §2.3a.
+
+`segmentFilters|segmentIds` limits a lookup to saved audiences. It is the one input that `segmentFilters` shows (Clay's live form, read on 2026-12-28), for `ACCOUNT` and `CONTACT` alike:
+
+```json
+"segmentFilters|segmentIds": { "type": "static", "value": ["audseg_…"] }
+```
+
+- It takes up to 20 saved-audience IDs, and only fixed ones: never a reference to a step.
+- In Clay's words: "Only return records in at least one selected segment, based on each segment's last refresh. Leave blank to search all records." The fields to look up by still have to match as well.
+- No real run of it is recorded. Simulated Clay takes an audience's members from its filter as the records are now, and fails the step for an ID it doesn't have.
+- Membership is as old as the audience's last refresh. So it is never the only check for do-not-contact, customers or open deals: a record that became one since then isn't in the audience yet, or is still in it. Check those on the records themselves (`08-opt-outs.md`, `09-same-company.md`).
+
+```json
+{ "nodeType": "tool", "name": "Look up in Audiences: account",
+  "inputSchema": { "type": "object", "properties": {
+    "record_id": { "type": "string", "sourceNodeId": "TN", "sourcePath": "$.record_id" } } },
+  "tools": [{ "toolType": "clay_action", "actionKey": "lookup-in-audiences",
+    "actionPackageId": "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1",
+    "inputMappingConfig": {
+      "entityType": { "type": "static", "value": "ACCOUNT" },
+      "fields|fieldsToFilterBy": { "type": "static", "value": ["__entity_id__"] },
+      "fields|__entity_id__": { "type": "reference", "expression": "{{record_id}}" } } }],
+  "incomingEdges": [{ "sourceNode": "TN" }] }
 ```
 
 The not-fit branch is a second writeback, `write-nofit.json`, with `"incomingEdges":[{"sourceNode":"RT","isDefaultRoute":true}]`. It is required: a conditional must always have a fallback.

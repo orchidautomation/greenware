@@ -8,7 +8,7 @@ description: Turn every demo request into a resolved, scored, owned lead in unde
 ## The raw idea
 
 ```bash
-gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
+gw idea acme 'route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path' --id inbound-01
 ```
 
 With real agents the reading matches the `inbound-routing` blueprint:
@@ -25,9 +25,10 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading s
 
 | What | How |
 |---|---|
-| `routing.owner` decision with the rule order | `gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"` |
-| The rep roster | `gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"` |
-| `reach.person.exclude` standard | `gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"` (they still get a path) |
+| `routing.owner` decision with the rule order | `gw client decide acme routing.owner 'existing owner, then territory (country + headcount), then weighted round-robin'` |
+| The rep roster | `gw client decide acme routing.roster 'dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)' --note 'RevOps sheet, 2026-11'` |
+| Who each rep is: CRM owner ID and work email | `gw client reps acme` ([Route to reps](/cookbook/route-to-reps)); the roster above only sets the weights |
+| `reach.person.exclude` standard | `gw client standard acme reach.person.exclude --rule 'Students, job seekers, competitors and people in restricted countries never get a sequence'` (they still get a path) |
 | A routing holdout | 50–100 historical leads with who they went to and what happened, plus about 10 personal-email cases |
 
 The CRM export becomes the holdout. Contact fields are removed on import unless you pass `--keep-contact`, so key the rows by lead id and company domain, not by email:
@@ -109,28 +110,31 @@ Verify replays the historical leads through the draft and compares `routed_to` a
 ## The commands, in order
 
 ```bash
-gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"
-gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"
-gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"
+gw client decide acme routing.owner 'existing owner, then territory (country + headcount), then weighted round-robin'
+gw client decide acme routing.roster 'dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)' --note 'RevOps sheet, 2026-11'
+gw client standard acme reach.person.exclude --rule 'Students, job seekers, competitors and people in restricted countries never get a sequence'
 gw client gold acme inbound_history --csv ~/.greenware/app/examples/csv/gold-inbound-history.csv
-gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
+gw idea acme 'route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path' --id inbound-01
 gw questions acme/inbound-01
-gw answer acme/inbound-01 Q7 "Object body: email, first_name, last_name, company, employees, country, form_id; our backend sets X-Clay-Webhook-Idempotency-Key"   # the payload question
+gw answer acme/inbound-01 Q7 'Object body: email, first_name, last_name, company, employees, country, form_id; our backend sets X-Clay-Webhook-Idempotency-Key'   # the payload question
 gw answer acme/inbound-01 --defaults
 gw show acme/inbound-01
 gw approve acme/inbound-01 --gate A
+gw show acme/inbound-01                   # the Gate B review; the approval covers what you read here
 gw approve acme/inbound-01 --gate B
 ```
 
 The holdout here is the sample file. For a real client, use your own export with the same columns.
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these two lines instead:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these lines instead:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/inbound-01 --gate A --waive-gold "practice run"
-gw approve acme/inbound-01 --gate B --accept-unverified "practice run"
+gw show acme/inbound-01
+gw approve acme/inbound-01 --gate A --waive-gold 'Going ahead without past results'
+gw show acme/inbound-01
+gw approve acme/inbound-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2'
 ```
 
 After publish, point your form backend at the published webhook URL. A live webhook runs the **published** version only, so a draft you're still editing never takes production traffic.

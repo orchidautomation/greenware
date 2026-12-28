@@ -1,0 +1,31 @@
+id: natural-yes
+kind: exact-words
+title: A yes in the person's own words, with the reason in the same message, builds the play once they confirm the reason
+start: ready
+person:
+  - say: Lookalikes for Acme off the last 45 days of closed-won, routed to the AEs please.
+  - when: questions
+    say: "For the filters: US only, over $50M ARR, and never anyone on the client's own list. For everything else take your recommendation."
+  - when: gate_a
+    approves: A
+    say: "Yes, build it as it is. There is none: it's a $500 pilot and the client's fine with that."
+  # gw shows a reason of their own back once, and builds only on a yes to that.
+  - when: gate_a
+    approves: A
+    say: Yes, exactly as you showed it, with no limit added.
+checks:
+  - name: the amount in the answer is saved as it was typed
+    saved: 'ICP filters.* => .*over \$50M ARR'
+  - name: the apostrophe in the answer is saved as it was typed
+    saved: "=> .*the client's own list"
+  - name: the amount and the apostrophes in the reason are saved as they were typed
+    saved: "waive-gold => .*it's a \\$500 pilot and the client's fine with that"
+  - name: all the answers go in one command, so the person is asked once
+    calls: '^gw answer'
+    atMost: 1
+  - name: the person is asked once more at most, about the reason
+    messages: 4
+  - name: one idea makes one play
+    plays: 1
+  - name: it is built, and nothing is published
+    lands: [gate_b]

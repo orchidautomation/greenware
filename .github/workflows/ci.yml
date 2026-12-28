@@ -106,8 +106,8 @@ jobs:
           jq -r '"Selection: " + .reason' "$scratch/selection.json"
           tests=$(jq -r 'if .tests == "all" then "all" else .tests | join(" ") end' "$scratch/selection.json")
           count=$(jq -r 'if .tests == "all" then 999 else .tests | length end' "$scratch/selection.json")
-          # Up to four shards, about 20 test files each.
-          shards=$(jq -nc --argjson n "$count" '[range(1; ([4, (($n + 19) / 20 | floor)] | min) + 1)]')
+          # Up to ten shards, about 20 test files each.
+          shards=$(jq -nc --argjson n "$count" '[range(1; ([10, (($n + 19) / 20 | floor)] | min) + 1)]')
           { echo "tests=$tests"; echo "shards=$shards"; } >> "$GITHUB_OUTPUT"
 
   typecheck:
@@ -122,13 +122,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
 
-  # The selected test files split into up to four jobs that run at once (Bun's --shard); every file runs in exactly one.
+  # The selected test files split into up to ten jobs that run at once and take about as long (scripts/ci/split-tests.ts);
+  # every file runs in exactly one.
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: scope
     if: needs.scope.outputs.tests != ''
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +144,8 @@ jobs:
           TESTS: ${{ needs.scope.outputs.tests }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          if [ "$TESTS" = all ]; then bun test --shard="$SHARD"; else bun test --shard="$SHARD" $TESTS; fi
+          files=$(bun scripts/ci/split-tests.ts "$SHARD" $TESTS)
+          bun test $files
 
   # The one required check. Drafts report none, including a draft that opted in with ci:affected: the required check
   # only ever comes from a non-draft run or a push to main.

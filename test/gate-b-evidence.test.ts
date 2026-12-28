@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { unverifiedCoverage } from "../src/core/coverage.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRulings } from "../src/core/rulings.ts";
@@ -13,7 +14,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -75,12 +76,12 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ failedIds: all, unverifiedIds: [], requiresAcceptance: false, requiresFailedAcceptance: true });
     expect(play.statusMessage).toContain("4 failed (accepted): A1, A2, A3, A4");
-    expect(play.statusMessage).toContain('--accept-failed "<reason>" and --ack-no-standards (no client standards apply) required');
+    expect(play.statusMessage).toContain('--accept-failed "Accepted although failed: A1, A2, A3, A4" and --ack-no-standards (no client standards apply) required');
     expect(gateBReport(t.f, play).coverage?.failedIds).toEqual(all);
 
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true, asIs: true });
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true, asIs: true });
     expect(loadApproval(t.f, ref, "B")?.acceptFailed).toBe("Pilot only; the gold arrives next month");
   }, 60_000);
 });
@@ -91,9 +92,9 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: ["A2"], requiresAcceptance: true });
-    expect(play.statusMessage).toContain("holdout A2 waived at Gate A");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
+    expect(play.statusMessage).toContain("holdout A2 had no gold data at Gate A");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Pilot without a backtest");
   }, 60_000);
 
@@ -106,12 +107,12 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: [], unverifiedHoldoutIds: ["A2"], requiresAcceptance: true });
     expect(play.statusMessage).toContain("holdout A2 did not pass");
-    expect(play.statusMessage).toContain('--accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required');
+    expect(play.statusMessage).toContain('--accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards (no client standards apply) required');
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
-    expect(review).toContain("holdout A2 did not pass");
+    expect(review).toContain("A2 is a holdout that did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Gold export had non-overlapping accounts; pilot approved");
   }, 60_000);
 });
@@ -135,7 +136,7 @@ describe("Audit can't say pass with a blocker, and audit.json is bound to Gate B
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     const before = gateHash(t.f, ref, "B");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     expect(isGateApproved(t.f, ref, "B")).toBe(true);
     const audit = readJson(ref, "audit.json");
     writeFileSync(join(playDir(t.f, ref), "audit.json"), JSON.stringify({ ...audit, findings: [...audit.findings, blocker] }));
@@ -230,8 +231,7 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 
   test("Gate A names the missing holdout data, and --waive-gold is now accepted for functions", async () => {
     const { ref } = await toFunctionGateB(false);
-    expect(loadPlay(t.f, ref).statusMessage).toContain("provide gold data");
-    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow("--waive-gold");
+    expect(loadPlay(t.f, ref).statusMessage).toContain("no gold data (");
     decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains" });
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("No labeled domains");
   }, 60_000);
@@ -242,9 +242,9 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
     const play = await advanceToB();
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A3"], requiresAcceptance: true });
-    expect(play.statusMessage).toContain('--accept-unverified "<reason>" required');
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
+    expect(play.statusMessage).toContain('--accept-unverified "Accepted without confirmation on real records: A3" required');
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("No holdout rows exist");
   }, 60_000);
 
@@ -267,14 +267,16 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 describe("both gates print the Clay mode and the workspace (deferred from M3)", () => {
   test("Gate A and Gate B reviews lead with the mode and the pinned workspace", async () => {
     const ref = await toGateA({ gold: true });
-    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[0]!.text;
-    expect(first("A")).toContain("Clay: twin");
+    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[1]!.text;
+    expect(first("A")).toStartWith("Simulated Clay: nothing reaches a real workspace");
     expect(first("A")).toContain("workspace ws_demo");
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
-    expect(first("B")).toContain("Clay: twin");
+    expect(first("B")).toStartWith("Simulated Clay: nothing reaches a real workspace");
     expect(first("B")).toContain("workspace ws_demo");
+    // Build signs what the built steps show about opt-outs, and Gate B says it (ORCHID-792).
+    expect(snapshotOf(t.f, ref)!.optOuts).toEqual({ tested: { fields: [], lists: [] }, live: { fields: [], lists: [] } });
+    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").filter((l) => l.text.trim().startsWith("Opt-outs: "))).toEqual([{ text: expect.stringContaining("Greenware can't tell which opt-out field or list this play uses"), tone: "warn" }]);
     t.f.config.clay = "live";
-    expect(first("B")).toContain("Clay: live");
-    expect(first("B")).toContain("real workspace");
+    expect(first("B")).toStartWith("Live Clay: writes reach the client's real workspace");
   }, 60_000);
 });

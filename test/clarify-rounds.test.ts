@@ -5,9 +5,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, loadQuestions, openQuestions } from "../src/core/questions.ts";
+import { waitOf } from "../src/core/waits.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -37,6 +38,23 @@ test("six open P0s are all asked in one round, past maxQuestionsPerRound", async
   expect(loadPlay(t.f, ref).statusMessage).toBe("8 questions waiting for you (Clarify round 1 of 2)");
 });
 
+test("a waiting play says how many questions are still open after each answer, and it is still the same wait (ORCHID-757)", async () => {
+  const ref = await waiting();
+  const since = waitOf(t.f, loadPlay(t.f, ref));
+  answerQuestion(t.f, ref, "Q1", "US only");
+  expect(loadPlay(t.f, ref).statusMessage).toBe("7 questions waiting for you (Clarify round 1 of 2)");
+  expect(waitOf(t.f, loadPlay(t.f, ref))).toEqual(since);
+  answerQuestion(t.f, ref, "Q1", "US and Canada"); // changed, not one fewer
+  expect(loadPlay(t.f, ref).statusMessage).toBe("7 questions waiting for you (Clarify round 1 of 2)");
+  // Answered while stopped: it waits for what is open now, not for what was open then.
+  stopPlay(t.f, ref, { comment: "asking the client", by: "sam" });
+  for (const id of ["Q2", "Q3", "Q4", "Q5", "Q6"]) answerQuestion(t.f, ref, id, null);
+  expect(resetForRetry(t.f, ref).statusMessage).toBe("2 questions waiting for you (Clarify round 1 of 2)");
+  answerQuestion(t.f, ref, openQuestions(loadQuestions(t.f, ref))[0]!.id, "The account owner");
+  const play = loadPlay(t.f, ref);
+  expect([play.status, play.statusMessage]).toEqual(["waiting_human", "1 question waiting for you (Clarify round 1 of 2)"]);
+});
+
 test("taking the defaults goes on without a second round; Gate A lists every assumed answer and how to change it", async () => {
   const ref = await waiting();
   acceptAllDefaults(t.f, ref);
@@ -45,12 +63,14 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(clarifyRuns(ref)).toBe(1);
   expect(assumedAnswers(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"]);
   expect(play.statusMessage).toContain("10 assumed answers to check (gw show acme/many-01)");
-  // The live view counts them and says how to change one; the full list is in gw show and the gates popup.
+  // The live view lists what approving keeps, as every view of the gate does.
   // It wraps long lines to the pane: compare its text with the wrapping undone.
-  const view = renderPlay(t.f, play, { color: false, width: 100, height: 60 }).replace(/\n +/g, " ");
-  expect(view).toContain("10 assumed answers (");
+  const view = renderPlay(t.f, play, { color: false, width: 100, height: 90 }).replace(/\n +/g, " ");
+  expect(view).toContain("Approving keeps these 10 answers, defaults and the agent's own:");
   expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
-  expect(view).not.toContain("Q9 [P2] Should company names");
+  expect(view).toContain("Q9 Should company names in the output be normalized? Use Clay's normalized company name (the default)");
+  // Nobody was asked Q9, so nobody accepted its default.
+  for (const q of assumedAnswers(loadQuestions(t.f, ref))) expect(view).toContain(`${q.id} ${q.question}${/[?.!:]$/.test(q.question) ? "" : ":"} ${q.answer} (${q.answeredBy === "agent" ? "the agent's answer" : q.id === "Q9" ? "the default" : "you accepted the default"})`);
   expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed. To change it: gw reject acme/many-01 --gate A --to research --comment "Q9: Keep the CRM name"');
 });
 
@@ -66,9 +86,10 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   } finally {
     console.log = log;
   }
-  const out = printed.join("\n");
-  expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
-  expect(out).toContain("  Q4 [P0] Who reviews each account before anyone contacts it? assumed: The account owner (default)");
+  // The popup wraps to its width, so the words are what counts, not where a line breaks.
+  const out = printed.join("\n").replace(/\s+/g, " ");
+  expect(out).toContain("Approving keeps these 10 answers, defaults and the agent's own:");
+  expect(out).toContain("Q4 Who reviews each account before anyone contacts it? The account owner (you accepted the default)");
   expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });

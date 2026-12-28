@@ -4,11 +4,14 @@ import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { COMMON_CONCEPTS, fieldMapStatus, quotedName, suggestedField } from "./fields.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { buildSheet } from "./client-sheet.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
+import { notKnown, onlyProfileWaits } from "./icp.ts";
 import { loadStandards } from "./standards.ts";
-import { unsavedStandardsLists } from "./suppression.ts";
+import { listStatus } from "./saved-lists.ts";
+import { standardsLists } from "./suppression.ts";
 
 /**
  * Onboarding readiness (`gw client status <id>`): the definition of a fully onboarded client, as a
@@ -185,19 +188,36 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     alternatives: proposedFunctions ? [`gw client functions ${clientId} --discard-proposal`, `gw client functions ${clientId}`] : undefined,
   });
   const standards = loadStandards(f, clientId);
+  // Only the customer profile still waits: accepting the proposals leaves it there, because it is a question (icp.ts).
+  const waits = has("standards.proposed.json") && onlyProfileWaits(f, clientId);
+  // "Not known yet" is an answer: research's guess goes on waiting, and nothing else does.
+  const answered = waits && notKnown(f, clientId) !== null;
+  const profileWaits = waits && !answered;
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
   add({
     key: "standards",
     label: "Standards",
     title: "Client standards (always-on rules: customers, who to exclude, personas, ICP)",
     required: true,
-    state: has("standards.proposed.json") ? "pending" : missingCore.length ? "missing" : "done",
-    detail: has("standards.proposed.json")
-      ? "onboarding proposed standards; review and accept them"
-      : missingCore.length
-        ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
-        : `${standards.length} set`,
-    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+    state: has("standards.proposed.json") && !answered ? "pending" : missingCore.length ? "missing" : "done",
+    detail: profileWaits
+      ? "who the client sells to is a question for you"
+      : has("standards.proposed.json") && !answered
+        ? "onboarding proposed standards; review and accept them"
+        : missingCore.length
+          ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
+          : `${standards.length} set${answered ? "; who the client sells to is not known yet" : ""}`,
+    next: profileWaits ? `gw client icp ${clientId}` : has("standards.proposed.json") && !answered ? `gw client sheet ${clientId}` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+  });
+  const sheet = buildSheet(f, clientId);
+  add({
+    key: "sheet",
+    label: "Client sheet",
+    title: "Client sheet (one page of what is known, approved by a person)",
+    required: false,
+    state: sheet.approved ? (sheet.approved.current ? "done" : "pending") : "missing",
+    detail: sheet.approved ? `approved by ${sheet.approved.by}, ${sheet.approved.at.slice(0, 10)}${sheet.approved.current ? "" : "; it reads differently now"}` : "never approved",
+    next: sheet.approved?.current ? undefined : template ? first : `gw client sheet ${clientId}`,
   });
   const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
   add({
@@ -219,16 +239,14 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     detail: decisions.length ? decisions.map((d) => d.key).join(", ") : "none",
     next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
   });
-  // Lists the standards name that a plan without Audiences can only apply once saved: found now, not when Plan stops on them.
-  const unsaved = unsavedStandardsLists(f, clientId);
+  // What the client saved and which plays don't apply it, and lists the standards name that nobody saved: found now, not when Plan stops on them.
+  const { named, audiences } = standardsLists(f, clientId);
   add({
     key: "suppression",
     label: "Suppression lists",
-    title: "Suppression lists the standards name (needed without Audiences)",
+    title: "Suppression lists (saved ones, and those the standards name)",
     required: false,
-    state: unsaved.length ? "missing" : "done",
-    detail: unsaved.length ? `not saved: ${unsaved.join(", ")}` : "none needed, or all saved",
-    next: unsaved.length ? `gw client suppression ${clientId} ${unsaved[0]} --csv <file>` : undefined,
+    ...listStatus(f, clientId, named, audiences),
   });
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
   const noHoldouts = gold.length ? null : holdoutsDecision(f, clientId);

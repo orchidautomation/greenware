@@ -15,21 +15,22 @@ import { canFollow, onlyShows, ownComments } from "../src/core/comments.ts";
 import { advance, moveHeld, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { addClient, clientDir, type Factory, initFactory, loadClient } from "../src/core/factory.ts";
 import { retirePlay } from "../src/core/actions.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove, waysOn } from "../src/core/hold.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { pinWorkspace, workspaceDoubt, workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
-import { answerQuestion, loadQuestions } from "../src/core/questions.ts";
+import { answerQuestion, loadQuestions, rejectPlaceholderAnswers } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { hideSecrets } from "../src/core/secrets.ts";
-import { isPlaceholder } from "../src/core/reasons.ts";
+import { isPlaceholder, numberedBlank } from "../src/core/reasons.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { WORKSPACES, WORKSPACES_MAIN_TOOK } from "./workspace-names.ts";
+import { decideConfirmed as decideGate } from "./helpers.ts";
 
 setDefaultTimeout(90_000); // some tests here run gw itself, and CI machines are busy
 
@@ -146,7 +147,7 @@ describe("words after a lone #", () => {
     }
     // The commands that may drop a comment. None of them writes, decides or starts anything.
     expect(Object.keys(SPECS).filter((x) => onlyShows(x.split(" "))).sort()).toEqual(
-      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
+      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client sheet", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
     );
     for (const line of ["doctor --fix", "questions acme/p-01 --asking Q1", "questions acme/p-01 --asking=Q1", "inbox ack x", "inbox snooze x"]) expect([line, onlyShows(line.split(" "))]).toEqual([line, false]);
   });
@@ -183,6 +184,8 @@ describe("words after a lone #", () => {
       record_todo: "gw todo done acme/p-01 slack --value <x>",
       retry: "gw retry acme/p-01",
       resume: "gw retry acme/p-01",
+      pause: "gw pause acme/p-01",
+      check: "gw check acme",
       reword: 'gw idea acme "<new ask>"',
       logs: "gw logs acme/p-01",
       login: "gw client login acme",
@@ -204,6 +207,8 @@ describe("words after a lone #", () => {
         if (/^gw (approve|reject|reopen|accept|idea) /.test(next.command)) expect([action, next.hint]).toEqual([action, undefined]);
         else expect([action, next.hint, canFollow(next.command, next.hint!)]).toEqual([action, next.hint, true]);
       }
+    const paused = humanNext({ ...play, stage: "publish", status: "done" }, { action: "resume", command: "gw resume acme/p-01", needsHuman: true, reason: "" })!;
+    expect([paused.hint, canFollow(paused.command, paused.hint!)]).toEqual(["still paused: starts it again", true]);
   });
 
   test("gw itself: nothing changes, a secret after the # isn't shown, and gw's own line runs", () => {
@@ -313,6 +318,14 @@ describe("a held play's move, killed after each of its writes", () => {
   const WRITES = 10;
   /** The new play is on disk after its second write, and may run after the ninth; the last is only the event that says so. */
   const [MADE, LET_GO] = [2, 9];
+
+  test("rejecting a held play names the commands that start it, never a retry (ORCHID-775)", () => {
+    const f = start();
+    const reject = () => decideGate(f, held, { gate: "A", decision: "rejected", comment: "Only EMEA" });
+    expect(reject).toThrow("It waits for you to say which client it is for, and hasn't started: gw show acme/held-01 has the commands");
+    expect(reject).not.toThrow(/gw (retry|run|stop) /);
+    expect(isHeld(loadPlay(f, held))).toBe(true);
+  });
 
   test("the new play may run only once the old one is stopped: the last thing the move saves", () => {
     for (let n = 0; n <= WRITES; n++) {
@@ -551,6 +564,52 @@ test("a merge tag in curly quotes is the person's own; a blank gw printed, or on
     expect([args, r.code, r.err]).toEqual([args, 1, expect.stringContaining("so nothing was")]);
   }
   expect(everything(f.root)).toEqual(before);
+});
+
+test("what people write about emails with merge tags in them is never taken for a blank (ORCHID-757)", () => {
+  const rejecting = (text: string) => parseCommand("reject", ["acme/p-01", "--gate", "A", "--comment", text], (sub) => new UsageError(String(sub)));
+  const words = [
+    "In email 1: “<First name>, saw your post” is too casual, make it formal",
+    "Only the US. Email 2: <First name>, then the offer",
+    "Email 2: <First name>",
+    "Step 3 opens with: “<First name>”",
+    "1: <First name>, congrats on the round\n2: <First name>, one more thing",
+    "Subject lines:\n1: <First name>\n2: <Company>",
+    "Subject 1: “<Company>”; subject 2: “<Company> + Acme”",
+    "E1: <First name>; E2: no name at all",
+    "Email 1 = <First name>, no title",
+    "Email 3: “<First Name>” should be “<Last name>”",
+    "The P.S. in email 4: <Sender name>. Drop it",
+    "Use <Company> once. In email 2: <Company>, <Industry> reads like a robot",
+    "Touch 2: “Hi <First name>”",
+    "D1: “<First name>, quick question” is the opener I want",
+    "Q1: they said “<First name>” works",
+    "Opening for DACH: “Hallo <Vorname>”; for France: “Bonjour <Prénom>”",
+    "Email 1: {{first_name}}, not {First Name}",
+    "Email 1: [First name], email 2: <First name>",
+    "Variant B2: <First name>, saw <Company> is hiring",
+    "LinkedIn note 1: <First name>. Under 200 characters",
+    "Greeting: <First name>",
+    "2: “<First name>” sounds like a mail merge, cut it",
+    "Row 12: <no company name>",
+    "Voicemail 1: <First name>, this is Dana",
+    "Reply 1: “<First name>, thanks”, and stop the sequence",
+  ];
+  for (const text of words) {
+    expect([text, numberedBlank(text)]).toEqual([text, undefined]);
+    expect(() => rejectPlaceholderAnswers(text)).not.toThrow();
+    expect(() => rejecting(text).refuseBlanks()).not.toThrow();
+  }
+  for (const text of ["D1: “<your ruling>”", "Only the US, D2: <your ruling>", "Only the US\n**Q3**: “<call>”", "1: yes; 2: “<your answer>”", "Qn: <their answer>", "Q1: <their answer>", "Only the US\nD2: <the cap>"]) {
+    expect([text, numberedBlank(text)]).toEqual([text, expect.stringContaining("<")]);
+    expect(() => rejecting(text).refuseBlanks()).toThrow("must be real text");
+  }
+  // An email schedule: what the message says to do is taken. gw's own blank is only ever filled in.
+  const schedule = "The schedule is off:\nD1: <First name>";
+  expect(() => rejecting(schedule).refuseBlanks()).toThrow(/Replace <First name> with .*, or add words after it\./);
+  expect(() => rejectPlaceholderAnswers(schedule)).toThrow("or add words after it");
+  expect(() => rejecting(`${schedule}, then the offer`).refuseBlanks()).not.toThrow();
+  expect(message(() => rejecting("D1: “<your ruling>”").refuseBlanks())).not.toContain("add words after it");
 });
 
 test("every blank gw's help shows is one it knows when it comes back", () => {

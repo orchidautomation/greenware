@@ -3,13 +3,12 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { nextStep } from "../src/core/next.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /** S7: Publish records only what Clay confirms, retries after a crash never publish twice, and every route ends with a handoff. */
 
@@ -36,7 +35,7 @@ async function toPublish(): Promise<ReturnType<typeof createPlay>> {
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   return ref;
 }
 
@@ -53,21 +52,29 @@ test("Publish never records a publication Clay did not confirm (GREE-15 #9)", as
   expect(existsSync(join(playDir(t.f, ref), "ops.md"))).toBe(false);
 });
 
-test("Publish refuses a workflow Clay shows published at a snapshot Gate B never approved", async () => {
-  const ref = await toPublish();
-  ClayTwin.prototype.exec = function (args, cwd, scenario) {
-    const r = realExec.call(this, args, cwd, scenario);
-    if (args.slice(0, 2).join(" ") === "workflows get" && r && r.exitCode === 0) {
-      const body = JSON.parse(r.stdout) as Record<string, unknown>;
-      if (body.publishedSnapshotId) return { ...r, stdout: JSON.stringify({ ...body, publishedSnapshotId: "snap_other" }) + "\n" };
+for (const [when, sent] of [["only after gw's own publish", 1], ["before gw publishes", 0]] as const) {
+  test(`Publish refuses a workflow Clay shows published at a snapshot Gate B never approved (${when})`, async () => {
+    const ref = await toPublish();
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const r = realExec.call(this, args, cwd, scenario);
+      if (args.slice(0, 2).join(" ") === "workflows get" && r && r.exitCode === 0) {
+        const body = JSON.parse(r.stdout) as Record<string, unknown>;
+        if (sent === 0 || body.publishedSnapshotId) return { ...r, stdout: JSON.stringify({ ...body, publishedSnapshotId: "snap_other" }) + "\n" };
+      }
+      return r;
+    };
+    // Also after a retry: nothing is on record as live, and gw sends the approved draft at most once.
+    for (const attempt of ["first", "retry"]) {
+      if (attempt === "retry") resetForRetry(t.f, ref);
+      const play = await advance(t.f, ref, { runner });
+      expect([attempt, play.stage, play.status]).toEqual([attempt, "publish", "blocked"]);
+      expect(play.statusMessage).toContain("snap_other");
+      expect(play.statusMessage).toContain("gw recorded nothing");
+      expect([attempt, calls("workflows publish", "approvals approve").length]).toEqual([attempt, sent]);
+      for (const record of ["published.json", "ops.md"]) expect([attempt, record, existsSync(join(playDir(t.f, ref), record))]).toEqual([attempt, record, false]);
     }
-    return r;
-  };
-  const play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-  expect(play.statusMessage).toContain("not the snapshot");
-  expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
-});
+  });
+}
 
 for (const approvalMode of [false, true]) {
   test(`a crash between Clay's confirmation and the record is recorded on retry, never published twice (publish approval ${approvalMode}) (GREE-15 #12)`, async () => {
@@ -164,7 +171,10 @@ for (const route of ROUTES) {
     writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
     const ref = createPlay(t.f, "acme", route.idea, { id: "native-01" });
     gw(route.kind, "run", "acme/native-01");
-    for (const gate of route.gates) gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Fixture holdout is unverified"] : []));
+    for (const gate of route.gates) {
+      gw(route.kind, "show", "acme/native-01");
+      gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Accepted without confirmation on real records: A3"] : []));
+    }
     expect(loadPlay(t.f, ref).status).toBe("done");
     const dir = playDir(t.f, ref);
     const read = (file: string) => (existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : null);

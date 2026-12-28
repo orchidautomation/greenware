@@ -1,12 +1,22 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
-import { writeJson } from "./fsutil.ts";
+import { ApprovedCopy } from "./approved-files.ts";
+import { readFile, writeJson } from "./fsutil.ts";
+import { DraftValues } from "./draft-values.ts";
+import { GateReview } from "./gate-steps.ts";
+import { MadeEvents } from "./made-guard.ts";
+import { AudienceChanges } from "./gate-asks.ts";
+import { GatePreviews } from "./gates.ts";
+import { NotedRows } from "./person-rows.ts";
+import { ReadOnlyFunctions } from "./read-only-functions.ts";
+import { RepsRecord } from "./reps.ts";
 import { RequirementsFile } from "./requirements.ts";
-import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, Verification } from "./schemas.ts";
+import { CachedVersion } from "./test-guard.ts";
+import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
 
 /**
  * The one writer for the play artifacts stage agents and the engine share (ORCHID-568). Every file named here is
@@ -43,7 +53,7 @@ function schemaFor(name: SharedArtifact): z.ZodType {
 function hint(name: SharedArtifact, path: (string | number)[], value: unknown): string | null {
   if (name === "contract.json" && path[0] === "assertions" && path[2] === "status") {
     const id = (value as { assertions?: { id?: unknown }[] })?.assertions?.[path[1] as number]?.id;
-    return `An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status${typeof id === "string" ? `: leave ${id} pending. Gate A asks the person for its records or a waiver itself` : ""}`;
+    return `An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status${typeof id === "string" ? `: leave ${id} pending. Gate A asks the person for its records or a waiver itself` : ""}`;
   }
   return null;
 }
@@ -69,12 +79,20 @@ export function writeArtifact<T>(dir: string, name: SharedArtifact, value: T): T
   return value;
 }
 
+function stampOf(path: string): string {
+  try {
+    return createHash("sha256").update(readFile(path)).digest("hex");
+  } catch {
+    return "can't be read";
+  }
+}
+
 /** The bytes' hash of every shared artifact in `dir` (null when absent), taken when a stage attempt starts. */
 export function sharedArtifactStamps(dir: string): Record<SharedArtifact, string | null> {
   const out = {} as Record<SharedArtifact, string | null>;
   for (const name of SHARED_ARTIFACTS) {
     const p = join(dir, name);
-    out[name] = existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : null;
+    out[name] = existsSync(p) ? stampOf(p) : null;
   }
   return out;
 }
@@ -92,7 +110,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
     if (now[name] === null || (now[name] === before[name] && !refused.includes(name))) continue;
     let value: unknown;
     try {
-      value = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      value = JSON.parse(readFile(join(dir, name)));
     } catch (e) {
       errors.push(`${name} was written by this stage but isn't valid JSON (${(e as Error).message.split("\n")[0]}): rewrite it as JSON`);
       continue;
@@ -104,9 +122,9 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
 
 /**
  * The records only the engine writes, signed with the factory secret. Each is read back by verifying the signature and
- * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval").
+ * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval", and each play has a "spent record").
  */
-export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json"] as const;
+export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "workflow version", "gate review", "audience-changes.json", "gate-preview.json", "person-rows.json", "reps.json", "spent record", "list check", "agreed.json", "draft-values.json", "approved copy"] as const;
 export type SignedRecord = (typeof SIGNED_RECORDS)[number];
 
 function signedSchemaFor(kind: SignedRecord): z.ZodType {
@@ -119,12 +137,38 @@ function signedSchemaFor(kind: SignedRecord): z.ZodType {
       return SnapshotRecord;
     case "approval":
       return Approval;
+    case "list check":
+      return ListCheck;
     case "segment-count.json":
       return SegmentCount;
     case "search-size.json":
       return SearchSize;
     case "audience-recipes.json":
       return AudienceRecipesFile;
+    case "made-events.json":
+      return MadeEvents;
+    case "read-only-functions.json":
+      return ReadOnlyFunctions;
+    case "audience-changes.json":
+      return AudienceChanges;
+    case "gate-preview.json":
+      return GatePreviews;
+    case "reps.json":
+      return RepsRecord;
+    case "workflow version":
+      return CachedVersion;
+    case "gate review":
+      return GateReview;
+    case "person-rows.json":
+      return NotedRows;
+    case "spent record":
+      return SpentRecord;
+    case "agreed.json":
+      return KeptAgreed;
+    case "draft-values.json":
+      return DraftValues;
+    case "approved copy":
+      return ApprovedCopy;
   }
 }
 

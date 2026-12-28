@@ -3,14 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentAnswers, renderRequirementsMermaid, requirementsDigest, validateRequirements } from "../src/core/requirements.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -63,7 +62,9 @@ const withBlocked: Runner = {
     if (ctx.stage === "research") {
       const req = base();
       req.requirements.push({ key: "consent.eu", decisions: ["D5"], need: "Legal basis for EU", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "eGift only" });
-      writeFileSync(join(ctx.dir, "requirements.json"), JSON.stringify(req));
+      const file = join(ctx.dir, "requirements.json");
+      req.agreed = JSON.parse(readFileSync(file, "utf8")).agreed;
+      writeFileSync(file, JSON.stringify(req));
     }
     return r;
   },
@@ -86,7 +87,7 @@ test("Gate A names blocked requirements and renders the graph; precedent waits f
   expect(currentAnswers(t.f, "acme")).toEqual([]); // an approved plan is not yet verified
   await advance(t.f, ref, { runner: withBlocked });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const answers = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(answers).toEqual(["crm.customer.flag"]); // verified and a fact about the client: the guess, the blocked item and the play's seed audience aren't precedent
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");

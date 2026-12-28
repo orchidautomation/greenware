@@ -1,12 +1,16 @@
 // Scripted Document: the briefs name this play's own fields and workflow, as an agent writing them would.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseRef } from "../../../../src/core/play.ts";
+import { declaredOutputs } from "../../../../src/core/result-columns.ts";
+import { RESULT_NODE } from "../../../../src/core/validate.ts";
 
 const { client, id } = parseRef(process.env.GW_PLAY ?? "");
 const published = JSON.parse(readFileSync("published.json", "utf8")) as { workflowId?: string };
 for (const name of readdirSync("deliverables/briefs")) {
   const file = `deliverables/briefs/${name}`;
-  writeFileSync(file, readFileSync(file, "utf8").replaceAll("<play>", id).replaceAll("<client>", client).replaceAll("<workflow>", published.workflowId ?? "<workflow>"));
+  // The flow picture may be 80 columns wide, and a play named from its idea can have a 43-character id: shorten it there.
+  const recorded = readFileSync(file, "utf8").replace(/```text\n[\s\S]*?```/, (flow) => flow.replaceAll("<play>", id.length > 24 ? `${id.slice(0, 23)}…` : id));
+  writeFileSync(file, recorded.replaceAll("<play>", id).replaceAll("<client>", client).replaceAll("<workflow>", published.workflowId ?? "<workflow>"));
 }
 
 // The admin brief names every field the plan writes: add a row for any the recording doesn't know (a test may add fields).
@@ -34,5 +38,26 @@ if (existsSync("audience-live.json")) {
     ].join("\n"));
     const readme = "deliverables/README.md";
     writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## Cost/, `\n${lines.join("\n\n")}\n\n## Cost`));
+  }
+}
+
+// A play that ends in a results file names the file's columns; the names come from the step a test added to the build.
+const { nodes } = JSON.parse(readFileSync("build.json", "utf8")) as { nodes: Array<{ id: string; name: string }> };
+const result = nodes.find((n) => n.name === RESULT_NODE);
+if (result) {
+  const readme = "deliverables/README.md";
+  const columns = declaredOutputs(".", result.id);
+  const line = `Columns of \`deliverables/results.csv\`: ${(columns.length ? columns : ["domain", "status"]).map((c) => `\`${c}\``).join(", ")}.`;
+  writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## How to change it/, `\n${line}\n\n## How to change it`));
+}
+
+// Events Greenware made for a signal are never called real: the README says so in the engine's words.
+if (existsSync("made-events.json")) {
+  const { source, events } = JSON.parse(readFileSync("made-events.json", "utf8")) as { source: string; events: Array<{ rowId: string }> };
+  const runs = JSON.parse(readFileSync("verification.json", "utf8")).runs as Array<{ rowId: string }>;
+  const n = new Set(runs.map((r) => r.rowId).filter((id) => events.some((e) => e.rowId === id))).size;
+  if (n) {
+    const readme = "deliverables/README.md";
+    writeFileSync(readme, `${readFileSync(readme, "utf8")}\nThis workflow was tested on ${n} event${n === 1 ? "" : "s"} Greenware made ${source === "records" ? "from real records" : "up from the plan's sample shape"}.\n`);
   }
 }

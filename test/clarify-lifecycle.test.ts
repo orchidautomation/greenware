@@ -4,19 +4,22 @@
  * play before Gate A) reads them, a person can change an answer while Clarify waits, "default" and "skip" mean
  * the default, and client-wide precedent is only what Verify stood behind plus answers marked standing.
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { hostName, leasePath, PlayBusyError } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from "../src/core/questions.ts";
+import type { QuestionsFile } from "../src/core/schemas.ts";
+import { blockLines, gateBlock, marked } from "../src/core/gate-block.ts";
+import { standingErrors } from "../src/core/standing-answers.ts";
 import { currentAnswers, forgetPrecedent, recordPrecedent, standingKey } from "../src/core/requirements.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import type { StageContext } from "../src/runner/types.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -160,7 +163,7 @@ test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified ro
   play = await advance(t.f, ref, { runner });
   expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_b", status: "gate" });
   expect(currentAnswers(t.f, "acme")).toEqual([]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).toContain(standingKey(question(ref, "Q1").question));
   expect(keys).toContain("crm.customer.flag");
@@ -253,4 +256,102 @@ test("--defaults on a route without Clarify says it has no questions instead of 
   } finally {
     delete process.env.GW_SCENARIO;
   }
+});
+
+describe("a question about a standing answer of the client's", () => {
+  const KEY = "standing.which-countries";
+  const SAID = "Only companies in the United States";
+  const gwIn = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", COLUMNS: "400" } });
+    return { code: r.exitCode, out: r.stdout.toString().replace(/\u001b\[[0-9;]*m/g, ""), err: r.stderr.toString() };
+  };
+  const record = (key = KEY, answer = SAID) => appendFileSync(join(clientDir(t.f, "acme"), "answers.jsonl"), `${JSON.stringify({ key, answer, source: "standing", evidence: "acme/first-01 Q2: Which countries?", play: "acme/first-01", at: "2026-12-01T00:00:00Z" })}\n`);
+  const change = (ref: PlayRef, id: string, by: object) => {
+    const path = join(playDir(t.f, ref), "questions.json");
+    const q = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...q, questions: q.questions.map((x: { id: string }) => (x.id === id ? { ...x, ...by } : x)) }));
+  };
+
+  test("--defaults leaves it to the person, with their answer beside it, and takes the others", async () => {
+    const ref = await waiting();
+    const name = `${ref.client}/${ref.id}`;
+    record();
+    change(ref, "Q2", { standingAnswers: [KEY] });
+    const all = openQuestions(loadQuestions(t.f, ref)).map((x) => x.id);
+    expect(gwIn("questions", name).out).toContain(`your standing answer:  "${SAID}" (acme/first-01)`.replace("  ", " "));
+    expect(JSON.parse(gwIn("questions", name, "--json").out).questions.find((x: { id: string }) => x.id === "Q2").standingAnswers).toEqual([{ key: KEY, answer: SAID, play: "acme/first-01" }]);
+    const r = gwIn("answer", name, "--defaults", "--no-run");
+    expect(r.out).toContain(`Q2 is left to you, because you gave a standing answer about it: "${SAID}" (acme/first-01)`);
+    expect(r.out).toContain(`its default: ${question(ref, "Q2").default}`);
+    expect(r.out).toContain("Still open: Q2.");
+    expect(all.length).toBeGreaterThan(1);
+    expect(openQuestions(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q2"]);
+    expect(loadPlay(t.f, ref).status).toBe("waiting_human");
+    // Nothing else is open, so the command isn't offered, and it still takes nothing.
+    expect(gwIn("questions", name).out).not.toContain("--defaults");
+    const again = JSON.parse(gwIn("answer", name, "--defaults", "--no-run", "--json").out);
+    expect(again).toMatchObject({ recorded: [], open: ["Q2"], left: [{ id: "Q2", standingAnswers: [{ key: KEY, answer: SAID }] }] });
+    // The person can still take the default of that one.
+    expect(gwIn("answer", name, "Q2", "-", "--no-run").out).toContain("Answered Q2");
+    expect(question(ref, "Q2")).toMatchObject({ status: "assumed", answeredBy: "default" });
+  });
+
+  test("the same question asked again is about it without a mark; a forgotten answer is about nothing", async () => {
+    const ref = await waiting();
+    const key = standingKey(question(ref, "Q1").question);
+    record(key, "US only");
+    acceptAllDefaults(t.f, ref);
+    expect(openQuestions(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q1"]);
+    forgetPrecedent(t.f, "acme", key);
+    acceptAllDefaults(t.f, ref);
+    expect(openQuestions(loadQuestions(t.f, ref))).toEqual([]);
+  });
+
+  test("one that no question names is listed when defaults are taken, and Gate A lists every one", async () => {
+    const ref = await waiting();
+    const name = `${ref.client}/${ref.id}`;
+    record();
+    record("standing.tone", "Never say cheap");
+    change(ref, "Q2", { standingAnswers: [KEY] });
+    const r = gwIn("answer", name, "--defaults", "--no-run");
+    expect(r.out).toContain(`No question names this standing answer, so gw can't tell whether a default goes against it: "Never say cheap" (acme/first-01)`);
+    answerQuestion(t.f, ref, "Q2", "-");
+    const play = await advance(t.f, ref, { runner });
+    expect(play.stage).toBe("gate_a");
+    const page = blockLines(gateBlock(t.f, play, "A")).map(marked).map((l) => l.text);
+    expect(page).toContain("  Your standing answers for every play of this client, and what this play made of each:");
+    expect(page.find((l) => l.includes(SAID))).toBe(`    ! "${SAID}" (acme/first-01): Q2: ${question(ref, "Q2").default.replace(/[.\s]+$/, "")} (the default)`);
+    expect(page.find((l) => l.includes("Never say cheap"))).toBe('    "Never say cheap" (acme/first-01): no question of this play names it, so check that the plan keeps to it');
+  });
+
+  test("Clarify can't name one that isn't there, or assume a default on a question about one", async () => {
+    t = tempFactory();
+    record();
+    const q = (over: object): QuestionsFile => ({ round: 1, questions: [{ id: "Q1", question: "Which accounts?", why: "x", default: "All", source: "auto", priority: "P2", status: "assumed", answer: "All", answeredBy: "default", standingAnswers: [KEY], ...over }] });
+    expect(standingErrors(t.f, "acme", q({ standingAnswers: ["standing.nope"] }), null).join()).toContain("names standing.nope");
+    expect(standingErrors(t.f, "acme", q({}), null).join()).toContain("takes a default instead");
+    expect(standingErrors(t.f, "acme", q({ status: "answered", answeredBy: "agent" }), null)).toEqual([]);
+    expect(standingErrors(t.f, "acme", q({ source: "human", status: "open" }), null)).toEqual([]);
+    // What a person settled in an earlier round stays as it is.
+    expect(standingErrors(t.f, "acme", q({}), q({}))).toEqual([]);
+  });
+
+  test("a Clarify that names one that isn't there runs once more, and is told why", async () => {
+    t = tempFactory();
+    const told: string[] = [];
+    const wrong = new (class extends ScriptedRunner {
+      override async runStage(ctx: StageContext) {
+        if (ctx.stage === "clarify") told.push(ctx.prompt);
+        const r = await super.runStage(ctx);
+        if (ctx.stage === "clarify" && told.length === 1) change(ref, "Q2", { standingAnswers: ["standing.nope"] });
+        return r;
+      }
+    })("many-p0s");
+    const ref = createPlay(t.f, "acme", IDEA, { id: "many-01" });
+    await advance(t.f, ref, { runner: wrong });
+    expect(told).toHaveLength(2);
+    expect(told[0]).not.toContain("names standing.nope");
+    expect(told[1]).toContain("names standing.nope");
+    expect(loadPlay(t.f, ref).status).toBe("waiting_human");
+  });
 });

@@ -6,12 +6,12 @@ import { appendEvent, createPlay, listPlays, listPlaysWithProblems, loadPlay, lo
 import { acquireLease } from "../src/core/lease.ts";
 import { FactoryError, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { acceptAllDefaults, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
-import { correctReading, decideGate, pendingRulings } from "../src/core/gates.ts";
+import { acceptAllDefaults, loadQuestions, markShown, openQuestions, questionsPrint, READING_QUESTION } from "../src/core/questions.ts";
+import { correctReading, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { stderrTail } from "../src/runner/stderr.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -51,7 +51,11 @@ test("the reading can be corrected while Clarify waits: the correction is a bind
   expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((n) => /^gate-reading-.*\.md$/.test(n))).toBe(true);
   const reread = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
   expect(reread).toMatchObject({ stage: "clarify", status: "waiting_human" });
-  acceptAllDefaults(t.f, ref);
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow("no default was taken"); // nobody has seen what it asks now
+  markShown(t.f, ref, loadQuestions(t.f, ref)!.questions);
+  // Shown in some window, but nothing says it was this one: the defaults need the print of what was read.
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow("gw can't tell which ones you read, so no default was taken");
+  acceptAllDefaults(t.f, ref, { print: questionsPrint(loadQuestions(t.f, ref)), named: true });
   expect(() => correctReading(t.f, ref, "too late")).toThrow(/while Clarify waits.*Gate A/);
 });
 

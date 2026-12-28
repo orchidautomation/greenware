@@ -3,9 +3,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { addClient, cleanClientId, type Factory, findFactoryRoot, homeDir, initFactory, listClients, loadClient, loadFactory, lostFactory, newIdProblem, parseDomain, rememberFactory } from "../core/factory.ts";
 import { FactoryError } from "../core/fsutil.ts";
+import { nextStep } from "../core/next.ts";
+import { listPlays, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
-import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "../herdr/version.ts";
@@ -102,8 +103,10 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(bold("Greenware setup"));
     log(dim("Each step is skipped once it's done: run gw start again to pick up here.\n"));
 
-    // 1. Tools
-    log(bold("1. Tools"));
+    // The steps are counted as they come: a factory that is there already has no demo.
+    let step = 0;
+    const title = (what: string) => log(bold(`${step ? "\n" : ""}${++step}. ${what}`));
+    title("Tools");
     // A twin factory never calls the Clay CLI, and the scripted runner never calls Claude Code.
     const existing = findFactoryRoot();
     const config = existing ? loadFactory(existing).config : undefined;
@@ -149,10 +152,10 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     if (herdrOld) log(`  ${yellow("!")} ${herdrTooOldMessage(herdrOld)}. Plays run in this terminal; ${HERDR_UPDATE_FIX}.`);
     else log(herdr ? done("Herdr: plays open as tabs with live agent panes") : dim("  · No Herdr (optional, https://herdr.dev): plays run in this terminal"));
 
-    // 2. Demo
+    // Demo
     let root = findFactoryRoot();
     if (!root) {
-      log(bold("\n2. See it work"));
+      title("See it work");
       log(dim("  A whole play on a simulated Clay workspace: no account, no cost."));
       if (await yes("  Run the 1-minute demo first?")) {
         log("");
@@ -160,13 +163,13 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
     }
 
-    // 3. Factory
-    log(bold("\n3. Your factory"));
+    // Factory
+    title("Your factory");
     if (root) log(done(root));
     else {
       const was = lostFactory();
       if (was) log(`  ${yellow("!")} Your factory was at ${printable(was)}, but it isn't there now. If you moved it, type its new folder here.`);
-      log(dim("  One folder holds your clients and plays (a private git repo keeps history)."));
+      log(dim("  One folder holds your clients and plays (use a private git repo for history)."));
       const fallback = deps.defaultDir ?? join(homeDir(), "factory");
       const where = await ask(`  Where should it live? [${fallback}]`);
       if (where === null) return finish(log, "gw start", undefined, "sets up the rest");
@@ -191,8 +194,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       await offerTrust(f.root, (q) => r.question(`  ${q}`), (l) => log(`  ${l}`));
     }
 
-    // 4. Client
-    log(bold("\n4. Your first client"));
+    // Client
+    title("Your first client");
     const unready = listClients(f).find((id) => !clientReadiness(f, id).ready);
     let id = unready ?? listClients(f)[0];
     if (unready) log(`  Continuing with ${unready}.`);
@@ -228,7 +231,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
         return finish(log, `gw client login ${cid}`, cid);
       }
     }
-    if (missing("context") || missing("workspace") || missing("functions")) {
+    const unresearched = missing("context") || missing("workspace") || missing("functions");
+    if (unresearched) {
       // Scripted research replays fixtures, so only real agents need Claude Code.
       if (!claude && f.config.runner !== "scripted") return finish(log, `gw client research ${cid}`, cid, "once Claude Code is installed");
       log(dim("  Agents read the website and the Clay workspace (read-only), 5–10 minutes."));
@@ -237,20 +241,15 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
       await (deps.research ?? ((ff, i) => researchClient(ff, i, { log: (l) => log(`  ${l}`) })))(f, cid);
     }
-    const proposed = proposedStandards(f, cid);
-    if (proposed.length) {
-      log("\n  Research proposed these standards, rules every play for this client follows:");
-      for (const s of proposed) log(`   · ${s}`);
-      log(dim("  (confirm) marks an inference; change any later with gw client standard."));
-      if (await yes("  Accept them?")) {
-        try {
-          acceptProposedStandards(f, cid);
-        } catch (e) {
-          log(failed((e as Error).message.split("\nnext: ")[0]!));
-          return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
-        }
-        log(done("Standards accepted"));
-      } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
+    if (unresearched || proposedStandards(f, cid).length) {
+      const { reviewSheet } = await import("./client-sheet.ts");
+      const { terminalSize } = await import("./read-to-end.ts");
+      log("");
+      if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log, undefined, deps.asker ? undefined : terminalSize))) return finish(log, `gw client sheet ${cid}`, cid);
+    } else {
+      const { unapprovedLine } = await import("./client-sheet.ts");
+      const line = unapprovedLine(f, cid);
+      if (line) log(dim(`  · ${line}`));
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {
@@ -263,8 +262,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     for (const l of holdoutsOffer(f, cid)) log(dim(`  ${l}`));
     factoryOnboarded(f);
 
-    // 5. First play
-    log(bold("\n5. Your first play"));
+    // First play
+    title("Your first play");
     const ideas = recommendedIdeas(f, cid);
     if (ideas.length) {
       log("  Research recommends:");
@@ -273,7 +272,11 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`, { lines: true });
     if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`, cid);
     const idea = /^\d+$/.test(pick) && ideas[Number(pick) - 1] ? ideas[Number(pick) - 1]! : pick;
+    const before = new Set(listPlays(f, cid).map(refString));
     (deps.startPlay ?? startPlay)(f, cid, idea);
+    // In a Herdr tab it only just began. Here it ran until it needed the person, and what it needs is the next thing to type.
+    const [play] = listPlays(f, cid).filter((p) => !before.has(refString(p)));
+    if (play && nextStep(f, play).action === "answer") return finish(log, `gw questions ${refString(play)}`, cid, "answer what the play needs from you");
     return finish(log, `gw status ${cid}`, cid, "where the play is and what it is waiting on");
   } finally {
     r.close();

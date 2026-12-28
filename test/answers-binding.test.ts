@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, pendingRulings } from "../src/core/gates.ts";
+import { pendingRulings } from "../src/core/gates.ts";
 import { isBareAcknowledgement } from "../src/core/reasons.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
@@ -10,7 +10,7 @@ import { keysLeftBlockedWithoutRuling, validateRequirements } from "../src/core/
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -34,9 +34,10 @@ function runnerWith(edit: (stage: string, ctx: StageContext) => void): Runner {
 }
 
 const writeReq = (ctx: StageContext, edit: (file: ReturnType<typeof requirements>) => void) => {
-  const file = requirements();
+  const path = join(ctx.dir, "requirements.json");
+  const file = { ...requirements(), agreed: JSON.parse(readFileSync(path, "utf8")).agreed };
   edit(file);
-  writeFileSync(join(ctx.dir, "requirements.json"), JSON.stringify(file));
+  writeFileSync(path, JSON.stringify(file));
 };
 
 /** A play whose person answered Q1, driven to the stage that follows Clarify's answers. */

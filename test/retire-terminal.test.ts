@@ -6,12 +6,12 @@ import { addResource, loadResources } from "../src/clay/resources.ts";
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { acceptFindings, advance, resetForRetry, runCurrentStage, stopPlay } from "../src/core/engine.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
 import { answerQuestion } from "../src/core/questions.ts";
 import { applySetup } from "../src/core/setup.ts";
-import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, CLAY_VERSION_LINE, decideShown, fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -45,7 +45,7 @@ test("a retired play refuses run, retry, reopen, accept, answer, stop and gate d
   const refused = (fn: () => unknown) => expect(fn).toThrow("is retired");
   refused(() => resetForRetry(f, play));
   refused(() => resetForRetry(f, play, "research"));
-  refused(() => decideGate(f, play, { gate: "B", decision: "approved" }));
+  refused(() => decideShown(f, play, { gate: "B", decision: "approved" }));
   refused(() => reopenGate(f, play, { gate: "A", comment: "again" }));
   refused(() => acceptFindings(f, play, { comment: "fine" }));
   refused(() => stopPlay(f, play, { comment: "stop" }));
@@ -73,12 +73,14 @@ test("a retire that stops partway has already retired the play, and resumes with
   const { f, client, play } = stopped();
   f.config.clay = "live";
   for (const id of ["audseg_1", "audseg_2"]) addResource(f, client, { kind: "audience", id, name: `[GREENWARE] ${id}`, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped at audiences archive audseg_2");
   expect(loadPlay(f, play).status).toBe("retired");
   expect(() => resetForRetry(f, play)).toThrow("is retired");
   expect(loadResources(f, client).filter((r) => r.retiredAt).map((r) => r.id)).toEqual(["audseg_1"]);
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") echo '{"ok":true}';;`);
   const resumed = retirePlay(f, play, true).join(" ");
   expect(resumed).toContain("Already retired: 1 resource(s)");
   expect(resumed).toContain("1 action(s)");
@@ -90,7 +92,8 @@ test("a resource Clay no longer has counts as already retired, so retire finishe
   f.config.clay = "live";
   addResource(f, client, { kind: "field", id: "audf_mine", name: "[GREENWARE] Mine", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
   addResource(f, client, { kind: "audience", id: "audseg_gone", name: "[GREENWARE] Gone", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") case "$3" in segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences fields") case "$3" in list|segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
 "audiences archive") echo '{"error":{"code":"not_found","message":"audience audseg_gone not found"}}' >&2; exit 6;;`);
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "audf_mine", "--entity-type", "companies"], true).exitCode).toBe(0);
   const out = retirePlay(f, play, true).join(" ");
@@ -135,9 +138,10 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
 "signals pause") echo '{"id":"td_watch","runStatus":"Paused"}';;
 "schedules update") echo '{"id":"0b7c5e7e","status":"paused"}';;
 "workflows get") echo '{"id":"wf_src","publishedSnapshotId":null}';;
-"workflows triggers") echo '{"scope":"live","data":[]}';;`);
+"workflows triggers") echo '{"scope":"live","data":[]}';;
+${NOTHING_LIVE}`);
   addResource(f, client, { kind: "workflow", id: "wf_src", name: "Source", play: refString(play), stage: "build", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
-  const act = (...args: string[]) => expect(runPersonAction(f, play, args, true, { acknowledgeUnowned: ["wf_fn", "audseg_mine"] }).exitCode).toBe(0);
+  const act = (...args: string[]) => expect(agreeing((agreed) => runPersonAction(f, play, args, true, { acknowledgeUnowned: ["wf_fn", "audseg_mine"], agreed })).exitCode).toBe(0);
   act("signals", "create", "--type", "News", "--input", '{"audiences":{"segmentIds":["audseg_mine"]}}');
   act("schedules", "create", "--input", '{"name":"Weekly check","prompt":"p"}');
   act("workflows", "alerts", "create", "wf_src", "--input", '{"name":"Notify on failure","metric":"run_error"}');
@@ -175,8 +179,9 @@ case "$1 $2" in
     ${answer}
     ;;
   "workflows list")
-    items=$(while read id; do printf '{"id":"%s","name":"probe"},' "$id"; done < "${root}/wfs" 2>/dev/null)
+    items=$(while read id; do printf '{"id":"%s","name":"probe","createdAt":"%s","publishedSnapshotId":null},' "$id" "$(date -u +%FT%TZ)"; done < "${root}/wfs" 2>/dev/null)
     printf '{"data":[%s],"workspace":{"id":"ws_demo"}}\\n' "\${items%,}";;
+  "workflows triggers") echo '{"scope":"live","data":[],"workspace":{"id":"ws_demo"}}';;
   *) echo '{"workspace":{"id":"ws_demo"}}';;
 esac
 `);
@@ -229,7 +234,8 @@ test("an unreadable create answer, and an audience answered as {data:{…}}, lea
   const play = createPlay(f, "acme", "Orphan probe");
   const o = { factory: f, client, play, mode: "live" as const, stage: "build" as const };
   process.env.GW_CLAY_BIN = createFake(f.root, "echo 'created, probably'");
-  expect(clayx(["workflows", "create", "--name", "garbled"], o).exitCode).toBe(0);
+  const garbled = clayx(["workflows", "create", "--name", "garbled"], o);
+  expect([garbled.exitCode, JSON.parse(garbled.stderr).error.code]).toEqual([5, "answer_cut_off"]);
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences create") echo '{"data":{"id":"audseg_wrapped","name":"[GREENWARE] Wrapped"}}';;`);
   clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] Wrapped", "--filter", "{}"], { ...o, stage: "gate_a" });
   expect(loadResources(f, client).map((r) => `${r.kind}:${r.name}:${r.pending}`).sort()).toEqual(["audience:[GREENWARE] Wrapped:true", "workflow:garbled:true"]);
@@ -254,12 +260,28 @@ test("several matches by name leave the pending entry in place and refuse the cr
 test("retire reads a pending create back by name, adopts it and cleans it up", () => {
   const { f, client, play } = stopped();
   f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies"}]}';;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies","createdAt":"2026-01-01T00:00:01.000Z"}]}';;
 "audiences archive") echo '{"ok":true}';;`);
-  addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
-  expect(retirePlay(f, play, true).join(" ")).toContain("1 action(s)");
+  addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, since: "2026-01-01T00:00:00.000Z", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
+  // Nobody has confirmed it, so confirming takes the code of the preview that names it.
+  expect(() => retirePlay(f, play, true)).toThrow("Greenware judges audience audseg_late to be this play's own");
+  const shown = /--shown ([0-9a-f]{6})$/.exec(retirePlay(f, play, false).join(" "))![1];
+  expect(retirePlay(f, play, true, shown).join(" ")).toContain("1 action(s)");
   expect(calls(f.root)).toContain("audiences archive audseg_late");
   expect(loadResources(f, client)).toMatchObject([{ id: "audseg_late", retiredAt: expect.any(String) }]);
+});
+
+test("retire leaves an audience alone that was there before the create whose name it has, or that Clay doesn't date (ORCHID-761)", () => {
+  for (const [dated, says] of [[',"createdAt":"2025-06-01T00:00:00.000Z"', "audseg_theirs of that name was in Clay before the create of audience \"Theirs\", so it stays as it is"], ["", "Clay doesn't say when it was created"]] as const) {
+    const { f, client, play } = stopped();
+    f.config.clay = "live";
+    process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_theirs","name":"Theirs","entityType":"companies"${dated}}]}';;
+"audiences archive") echo '{"ok":true}';;`);
+    addResource(f, client, { kind: "audience", id: "pending:audience:Theirs", name: "Theirs", entityType: "companies", pending: true, since: "2026-01-01T00:00:00.000Z", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", mode: "live" });
+    expect(retirePlay(f, play, true).join(" ")).toContain(says);
+    expect(calls(f.root).some((c) => c.startsWith("audiences archive"))).toBe(false);
+    t.cleanup();
+  }
 });
 
 test("retire refuses a shared workspace before reading back a pending create", () => {

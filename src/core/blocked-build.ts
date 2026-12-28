@@ -1,19 +1,23 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, loginRejected } from "../clay/clayx.ts";
 import { auditFixLine, type HumanFinding } from "./checks.ts";
 import { adviseOnCredits, withoutCostCaps } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { readJson, sha256 } from "./fsutil.ts";
+import { readFile, readJson, sha256 } from "./fsutil.ts";
+import { gateDecisions, quotedAside, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { isGateApproved, loadApproval, PLANNERS_TEXT, ruledAtGateA } from "./gates.ts";
-import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, quotedAside, rawPrereqs, reasonProblem } from "./open-settings.ts";
-import { CHECKED_BY, connectionIn, hasConnection, noteChecks, readProvesIt } from "./owed.ts";
+import { type BuildReason, BUILD_REASONS, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
+import { CHECKED_BY, connectionIn, hasConnection, noteChecks } from "./owed.ts";
+import { readProvesIt } from "./todo-values.ts";
+import { stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
-import { isYes } from "./reasons.ts";
+import { isGateYes, isYes } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
-import { currentRulings, ruledOnFailure } from "./rulings.ts";
+import { currentRulings, mayStand, ruledOnFailure } from "./rulings.ts";
 import { AuditRecord, BuildBlocked, type PlayState, type Ruling, Verification } from "./schemas.ts";
 import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /**
  * What may stop a play between Gate A and Gate B (ORCHID-739): a Build only for a reason the engine can read in Clay,
@@ -22,6 +26,9 @@ import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
 
 /** How a Build that stopped on a person's to-do starts its status message; `next:` keys on it. */
 export const BUILD_BLOCKED = "Build stopped on ";
+
+/** Whether the stage's agent stopped the play (`blocked.json`, kind `plan`) because only another plan gets it further: a retry stops there again. The engine writes the message's start. */
+export const blockedOnPlan = (play: PlayState): boolean => play.status === "blocked" && (play.statusMessage ?? "").startsWith(`${stageDef(play.stage, play.deliverable).title} blocked (plan): `);
 
 export type BlockedBuildStop = { message: string; key: string | null } | { errors: string[] };
 
@@ -63,7 +70,7 @@ function readStub(dir: string): Record<string, unknown> | null {
   const file = join(dir, "build.json");
   if (!existsSync(file)) return null;
   try {
-    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+    const raw: unknown = JSON.parse(readFile(file));
     return raw && typeof raw === "object" && (raw as { blocked?: unknown }).blocked === true ? (raw as Record<string, unknown>) : null;
   } catch {
     return null; // the schema check reports unreadable JSON
@@ -182,26 +189,26 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
   const a = isGateApproved(f, play, "A") ? loadApproval(f, play, "A") : null;
   if (a) {
     const ruled = ruledAtGateA(f, play);
-    const matched = decisions(rawPrereqs(dir)).some((d) => ruled.has(`decision.${d.id}`));
-    decisions(rawPrereqs(dir)).forEach((d) => {
-      const said = ruled.get(`decision.${d.id}`);
-      // They ruled, but which question each ruling is on can't be told: their words are given as they are, below.
-      if (!said && !matched && ruled.size) return;
-      const pick = d.options.find((o) => o.id === d.recommended);
-      if (said || pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${said ? clause(said) : `${clause(pick!.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`}`, by: a.by });
-    });
+    for (const d of gateDecisions(dir, play.deliverable)) {
+      const said = ruled.get(d.name);
+      const pick = d.follow ? d.pick : null;
+      if (said || pick) out.push({ id: `decision.${d.id ?? d.name}`, what: `${clause(d.question)}: ${said ? clause(said) : `${clause(pick!.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`}`, by: a.by });
+    }
+    for (const d of settledInClarify(dir, play.deliverable)) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(d.pick!.what)} (${saidInClarify(d.clarify!)})`, by: a.by });
     const onText = ruled.get(PLANNERS_TEXT);
     if (onText && play.planAsks?.aside) out.push({ id: PLANNERS_TEXT, what: `asked whether the plan settles all the planner wrote itself (quoted below), they said: "${clause(onText)}"`, by: a.by, about: play.planAsks.aside, ...(isYes(onText) ? { onlyYes: true as const } : {}) });
     for (const r of blockedRequirements(dir)) {
       const said = ruled.get(r.key);
       out.push({ id: `requirement.${r.key}`, what: said ? `${r.key}: ${clause(said)}` : `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by });
     }
+    for (const x of a.acceptedByYes ?? []) out.push({ id: `accepted.${x.kind}`, what: `shown at Gate A, and accepted by approving: ${clause(x.what)}`, by: a.by });
     if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by });
     // A plain yes approves the plan and rules on nothing.
-    if (a.comment?.trim() && !isYes(a.comment)) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });
+    if (a.comment?.trim() && !isGateYes(a.comment, "A")) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });
   }
+  const snapshotId = readSnapshot(f, play).snap?.snapshotId ?? null;
   for (const r of play.accepted ?? []) {
-    if (!a || r.plan !== a.artifactHash) continue;
+    if (!a || r.plan !== a.artifactHash || !mayStand(r, snapshotId)) continue;
     const id = !r.finding || !r.findingText ? `${r.stage}.${sha256([r.text]).slice(0, 8)}` : r.stage === "verify" ? `verify.${r.finding}` : `audit.${sha256([r.findingText]).slice(0, 8)}`;
     // Their own words first: they are what has to survive wherever a long line is cut.
     const what = r.said && r.findingText ? `"${clause(r.said)}", said of ${r.stage === "verify" ? `${r.finding}: ` : ""}${clause(r.findingText)}` : `accepted as it is: ${clause(r.text)}`;
@@ -249,7 +256,7 @@ function raisedBy(f: Factory, play: PlayState): Raised[] {
   const word = (v: unknown) => (typeof v === "string" && v.trim() ? oneLineOf(v) : undefined);
   const read = <T>(file: string, key: string, parse: (raw: unknown) => T[]): (T & { cites: Pick<Raised, "ruling" | "changed"> })[] => {
     try {
-      const raw = JSON.parse(readFileSync(join(playDir(f, play), file), "utf8")) as Record<string, unknown>;
+      const raw = JSON.parse(readFile(join(playDir(f, play), file))) as Record<string, unknown>;
       const cited = Array.isArray(raw[key]) ? raw[key] : [raw[key]];
       return parse(raw).map((x, i) => {
         const { ruling, changed } = (cited[i] ?? {}) as Record<string, unknown>;

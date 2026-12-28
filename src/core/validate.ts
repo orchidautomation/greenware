@@ -1,6 +1,7 @@
-import { loadGoLive } from "./golive.ts";
+import { loadGoLive, runModeErrors } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { decisionsText, gateDecisions, settledInClarify } from "./gate-decisions.ts";
 import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
@@ -9,25 +10,39 @@ import { checkDecisionConstraints } from "./decision-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, triggerTypesIn } from "../clay/triggers.ts";
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
+import { planQueryErrors } from "./plan-queries.ts";
+import { checkFieldMeanings, checkQuerySpelling, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
+import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
+import { fieldChanges } from "./kept.ts";
 import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
+import { declaredOutputs, readmeColumns } from "./result-columns.ts";
 import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
+import { readable, readFile } from "./fsutil.ts";
 import { foldName, saysNothing } from "./lenient.ts";
-import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
+import { optOutLineErrors } from "./opt-out-lines.ts";
+import { buildsFunction } from "./pipeline.ts";
+import { parsePlanNodeTable, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
+import { stepNamedFor } from "./suppression.ts";
 import type { z } from "zod";
 import { conversionErrors, WORKBOOK_FILE } from "./workbook.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
+import { holdsMarker } from "./private-data.ts";
+import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
-import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { savedIn } from "./large-filter.ts";
+import { type Applied, debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
+import { mapIn } from "./audience-roles.ts";
+import { Assertion, type AudienceResolution, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification, type WorkspaceFacts } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -48,7 +63,11 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
     errors.push(`${file} is missing`);
     return;
   }
-  const text = readFileSync(path, "utf8");
+  const text = readable(path);
+  if (text === null) {
+    errors.push(`${file} can't be read: it isn't an ordinary file`);
+    return;
+  }
   for (const h of REQUIRED_HEADINGS[file] ?? []) {
     const re = new RegExp(`^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
     if (!re.test(text)) errors.push(`${file} is missing the heading "${h}"`);
@@ -59,12 +78,12 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
 /** A Fix list with nothing under it says there is nothing to fix, which verification.json confirms: no verdict failed. */
 function nothingToFix(dir: string): boolean {
   const verdicts = readOptionalJson(join(dir, "verification.json"))?.verdicts;
-  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
+  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "step_tested", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
 }
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return JSON.parse(readFile(path)) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -113,7 +132,7 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(readFile(path));
   } catch (e) {
     errors.push(`${file} is not valid JSON: ${(e as Error).message}`);
     return null;
@@ -174,7 +193,7 @@ function contextWorkspace(dir: string): string {
 
 /** What Research's audience resolution is completed from and judged against: the play folder and its snapshot of the client. */
 export function audienceResolutionInputs(dir: string): Parameters<typeof validateAudienceResolution> {
-  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)];
+  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir), mapIn(dir)];
 }
 
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
@@ -196,6 +215,23 @@ const MANUAL_TABLE_IMPORT = /^Existing Clay table (t_[A-Za-z0-9]+) \(manual impo
 export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
 /** The node whose output the run export reads. */
 export const RESULT_NODE = "[GREENWARE] result";
+
+/** The README of a play that exports its results says which columns the file has: `gw export` writes one per field the result step returns. */
+function resultColumnErrors(dir: string, readme: string): string[] {
+  const build = BuildRecord.safeParse(readOptionalJson(join(dir, "build.json")));
+  const node = build.success ? build.data.nodes.find((n) => n.name === RESULT_NODE) : undefined;
+  if (!node) return [];
+  const declared = declaredOutputs(dir, node.id);
+  const named = readmeColumns(readme);
+  const quoted = (columns: string[]) => columns.map((c) => `\`${c}\``).join(", ");
+  const line = `Columns of \`deliverables/results.csv\`: ${quoted(declared.length ? declared : ["<column>", "<column>"])}`;
+  if (!named?.length) return [`deliverables/README.md: "## Runbook" must say what is in the results file, on one line of its own: ${line}. Name what the "${RESULT_NODE}" step returns, not what the plan promised`];
+  const left = declared.filter((c) => !named.includes(c));
+  // Promised to the client, and in no row of the file.
+  const extra = declared.length ? named.filter((c) => !declared.includes(c)) : [];
+  const wrong = [...(left.length ? [`leaves out ${quoted(left)}, which the "${RESULT_NODE}" step returns`] : []), ...(extra.length ? [`names ${quoted(extra)}, which the "${RESULT_NODE}" step doesn't return`] : [])];
+  return wrong.length ? [`deliverables/README.md: the line "Columns of \`deliverables/results.csv\`:" ${wrong.join(", and ")}. It should read: ${line}`] : [];
+}
 
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
@@ -270,12 +306,13 @@ export function planExistingAudiences(planText: string): Array<{ id: string; rol
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
+export const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
 
-/** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
+/** The factory suppression lists a plan applies: the `suppression/<name>` rows of its `## Audiences` table, and the `[GREENWARE] suppress: <name>` steps of its graph. */
 export function planSuppressionLists(planText: string): string[] {
   const rows = audienceRows(section(planText, "## Audiences")).filter((l) => /^\|\s*suppression\s*\|/i.test(l));
-  return [...new Set(rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]).filter((x): x is string => !!x))];
+  const steps = parsePlanNodeTable(planText)?.nodes.map((n) => stepNamedFor(n.name)) ?? [];
+  return [...new Set([...rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]), ...steps].filter((x): x is string => !!x))];
 }
 
 /** Without Audiences: what a play's `## Audiences` table may say instead (knowledge 01, "Without Audiences"). */
@@ -498,6 +535,27 @@ const JUSTIFY_CANDIDATE = /\bcandidate\s+`?((?:aud)?seg_[A-Za-z0-9_]+)/gi;
 const JUSTIFY_REASON = /\bno candidate fits\s*:\s*\S/i;
 export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`";
 
+/**
+ * Who a plan leaves out, by the filters behind the suppression rows of plan.md and the lists it names (an audience that is
+ * only in prereqs.json leaves nobody out), with the reasons it and Research
+ * give for an exclusion it doesn't apply (ORCHID-746).
+ */
+export function planApplies(dir: string, facts: Pick<WorkspaceFacts, "audiences"> | null, prereqs: Prereqs | null): Applied {
+  const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
+  const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string" && !savedIn(a.filter).length).map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
+  const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
+    Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter, id: x.id }))),
+  );
+  let research: AudienceResolution | undefined;
+  try {
+    research = AudienceResolutionSchema.parse(JSON.parse(readFileSync(join(dir, AUDIENCES_FILE), "utf8")));
+  } catch {
+    // Research writes it only for a client with saved audiences, and its own check has judged the file.
+  }
+  return { filters: [...made, ...reused], lists: planSuppressionLists(plan), source: research?.roles.find((r) => r.role === "source")?.mapEntry, leftIn: [...(prereqs?.leftIn ?? []), ...(research?.leftIn ?? [])] };
+}
+
 /** The candidate ids Research's audiences.json lists for a role, or null when the play has no audiences.json. */
 function researchCandidates(dir: string, role: string): Set<string> | null {
   const path = join(dir, AUDIENCES_FILE);
@@ -505,8 +563,9 @@ function researchCandidates(dir: string, role: string): Set<string> | null {
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return new Set();
-    const block = parsed.data.roles.find((r) => r.role === role);
-    return new Set((block?.candidates ?? []).map((c) => c.id).filter((id): id is string => id !== null));
+    // Research resolves each exclusion as a suppression role of its own (suppression_never_contact).
+    const blocks = parsed.data.roles.filter((r) => r.role === role || (role === "suppression" && r.role.startsWith("suppression_")));
+    return new Set(blocks.flatMap((b) => b.candidates.map((c) => c.id)).filter((id): id is string => id !== null));
   } catch {
     return new Set();
   }
@@ -633,6 +692,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     if (/^table\b/i.test(origin)) continue;
     // A webhook, CSV or schedule source sits beside saved and new audiences (ORCHID-604): it is no audience itself.
     if (role === "source" && !ids.length && DELIVERED_ORIGINS.includes(dataOrigin(origin) ?? "")) continue;
+    // Nor is a saved opt-out list, which a step of the graph applies (saved-lists.ts).
+    if (role === "suppression" && !ids.length && dataOrigin(origin) === "list" && SUPPRESSION_REF.test(`${audience} ${origin}`)) continue;
     const kind = audienceOrigin(origin);
     if (kind) bound.push(row);
     // With no saved segment the table may describe data instead, but only as a whole: say so.
@@ -796,7 +857,7 @@ function checkPlannedContract(dir: string, errors: string[]): void {
     }
     const id = typeof ids[Number(m[1])] === "string" ? (ids[Number(m[1])] as string) : `assertion ${Number(m[1]) + 1}`;
     errors.push(
-      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
+      `${e} (${id}). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
     );
   }
 }
@@ -846,16 +907,18 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const plan = readFileSync(planPath, "utf8");
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
+  const listed = gateDecisions(dir, "workflow");
+  const kept = new Set(settledInClarify(dir, "workflow").map((d) => d.clarify!.id));
   // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
-  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
+  const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
-    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(name, readFileSync(join(feedback, name), "utf8"))).join("\n")
     : "";
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {
     const said = x.answer!.trim().slice(0, 60);
-    if (!cites(plan, x.id) && !cites(asked, x.id)) {
+    if (!cites(plan, x.id) && !cites(asked, x.id) && !kept.has(x.id)) {
       errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in a prereqs.json "decisions" question that names ${x.id}`);
     } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
       errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so a question in prereqs.json "decisions" must name ${x.id} and ask for the person's ruling (they answered "${said}"): a plan never overrides a person's answer on its own`);
@@ -884,16 +947,23 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
 
 const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSON to>';
 
+/** A step named for an opt-out list, as Build names it. */
+const LIST_STEP = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:/i;
+
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
- * allowed only while the plan declares exactly one trigger of its type.
+ * allowed only while the plan declares exactly one trigger of its type. A run mode has to go live as "live" (runModeErrors).
  */
 function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigger[]): void {
   const plan = loadGoLive(dir);
+  const text = join(dir, "plan.md");
+  errors.push(...(plan?.errors ?? []), ...runModeErrors(plan?.edits ?? [], existsSync(text) ? readFileSync(text, "utf8") : ""));
   if (!plan) return;
-  errors.push(...plan.errors);
   for (const e of plan.edits) {
+    if (e.target.kind === "node" && LIST_STEP.test(e.target.name)) {
+      errors.push(`golive.md line ${e.line} changes "${e.target.name}", the step that holds an opt-out list, so what goes live could leave out other people than what was tested. Take that edit out: nothing about whom a workflow leaves out changes at go-live`);
+    }
     if (e.target.kind !== "trigger") continue;
     const target = e.target;
     const ofType = triggers.filter((t) => t.type === target.triggerType);
@@ -959,7 +1029,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
   if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
-    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to | Who gets it |, then |---|---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | nobody | (— for a node that ends the run)');
     return;
   }
   const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };
@@ -979,6 +1049,37 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
+/** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "segment.json", "search.json"] as const;
+
+/** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
+export function markedPlanErrors(dir: string): string[] {
+  const marked = (name: string) => {
+    try {
+      return holdsMarker(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      return false; // not there, or a folder: its own check says so
+    }
+  };
+  return PLAN_VALUES.filter(marked).map((name) =>
+    `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
+}
+
+/** A new audience can't be made from the stand-in the audience map gives for a filter that is too large to copy (ORCHID-746). */
+function copiedLarge(dir: string): string[] {
+  const made = (readOptionalJson(join(dir, "prereqs.json")) as { audiences?: Array<{ name?: unknown; filter?: unknown }> } | null)?.audiences;
+  return (Array.isArray(made) ? made : []).flatMap((a) => {
+    const [large] = savedIn(a?.filter);
+    return large ? [`prereqs.json: audience ${JSON.stringify(a.name)} has the filter of ${large.audience}, which is too large to write into a new one. Use that audience as it is: name it in a row of plan.md "## Audiences" with the origin existing, and take this one out of prereqs.json`] : [];
+  });
+}
+
+/** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
+export const ONE_VALUE = "write one condition per value, or use ContainAny";
+
+/** The plan's conditions that compare with a list Clay may not read as one. `own`: with the values in the list, for what is shown and not saved. */
+export const listedPlanErrors = (dir: string, own = false): string[] => listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
+
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
   switch (stage) {
@@ -996,6 +1097,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const q = checkJson(dir, "questions.json", QuestionsFile, errors);
       if (q) {
         checkUnknownQuestions(dir, q, errors);
+        errors.push(...checkSettledQuestions(dir, q));
         const ids = q.questions.map((x) => x.id);
         if (new Set(ids).size !== ids.length) errors.push("questions.json: question ids must be unique");
         // Every P0 is asked; the per-round limit applies to the P1/P2 questions only.
@@ -1017,11 +1119,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
           }
         }
         for (const b of before?.questions ?? []) {
-          if (b.source !== "human" || b.status === "open") continue;
+          if (b.status === "open") continue;
+          // The whole entry, whatever fields it has: an answer to one question is no answer to another (ORCHID-744).
           const now = q.questions.find((x) => x.id === b.id);
-          if (now?.status !== b.status || now.answer !== b.answer || now.answeredBy !== b.answeredBy || Boolean(now.standing) !== Boolean(b.standing)) {
-            errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was`);
-          }
+          const how = now ? fieldChanges(b, now) : "it was removed";
+          if (how) errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was (${how}). To ask something else, add a new question with a new id`);
         }
       }
       break;
@@ -1037,13 +1139,14 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
+      if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir));
+        errors.push(...validateSegmentContract(dir), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config));
+        errors.push(...validateSearchContract(dir, config), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1075,10 +1178,16 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // a value outside it must fail here and go back to the planner, not crash Gate A (ORCHID-564).
       if (existsSync(join(dir, "contract.json"))) checkPlannedContract(dir, errors);
       errors.push(...checkContractAgainstPlan(dir));
+      errors.push(...planQueryErrors(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs && existsSync(join(dir, "plan.md"))) {
+        const facts = readWorkspaceFacts(contextWorkspace(dir));
+        const [map, applied] = [mapIn(dir), planApplies(dir, facts, prereqs)];
+        errors.push(...refusedErrors(map, applied, "The plan"), ...owedExclusions(map, applied).map((d) => debtError(d, planDescribesData(dir) ? "data plan" : "plan")));
+      }
       checkInPlaceUpdates(dir, errors, prereqs);
-      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...checkFieldMap(dir, prereqs));
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...fieldFilterErrors(prereqs), ...checkFieldMap(dir, prereqs));
       if (prereqs?.fields.length) {
         try {
           const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
@@ -1110,6 +1219,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // A count query live Clay would refuse (ORCHID-798).
+      errors.push(...checkQuerySpelling(dir));
+      errors.push(...copiedLarge(dir));
+      // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
+      errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
@@ -1124,7 +1238,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         if (planDescribesData(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
           errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
         }
-        if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+        if (existsSync(join(dir, "plan.md"))) {
           for (const list of planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"))) {
             const nodeName = `[GREENWARE] suppress: ${list}`;
             if (!b.nodes.some((n) => n.name === nodeName && n.nodeType === "code")) {
@@ -1178,6 +1292,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const published = readOptionalJson(join(dir, "published.json"));
       const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
       if (workflowId && !runbook.includes(workflowId)) errors.push(`deliverables/README.md: "## Runbook" must name this workflow's ID (${workflowId}, from published.json), not a placeholder`);
+      errors.push(...resultColumnErrors(dir, readme));
       const prereqs = readOptionalJson(join(dir, "prereqs.json"));
       for (const use of Array.isArray(prereqs?.existingTables) ? prereqs.existingTables : []) {
         const id = typeof use === "string" && use.startsWith("destination:") ? use.slice("destination:".length) : null;
@@ -1202,6 +1317,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     default:
       errors.push(`no validator for stage ${stage}`);
   }
+  if (stage === "spec" || stage === "plan") errors.push(...markedPlanErrors(dir));
+  if (stage === "plan") errors.push(...listedPlanErrors(dir, atGate));
   return errors;
 }
 

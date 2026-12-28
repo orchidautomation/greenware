@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Factory } from "./factory.ts";
-import { appendJsonl, sha256 } from "./fsutil.ts";
+import { appendJsonl, requireReadable, sha256 } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
-import { ledgerPath } from "./ledger.ts";
+import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath } from "./ledger.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { keepSpent, wholeLines } from "./spent-record.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
@@ -40,6 +41,12 @@ export interface SpendStart {
   shape: string | null;
   /** `test-data seed`: it may charge credits, but starts no run. */
   seed?: true;
+  /** The steps a test could run that may leave Clay (made-guard.ts, stepsThatLeave). */
+  leaves?: LeavingStep[];
+  /** What the test guard found of the draft's steps (test-guard.ts). */
+  judged?: JudgedStep[];
+  /** On the approval of a held test: what it runs on. */
+  held?: HeldData;
 }
 
 /** How long Clay may take to list a run after the call that started it; `runs list` can miss one a few seconds old. */
@@ -52,6 +59,8 @@ export const CREATED_SLACK_MS = 60_000;
 export const RELIST_MS = 600_000;
 /** How long a run that stays `waiting`, with the same cost, holds the next call. */
 export const WAITING_HOLD_MS = 600_000;
+/** Every status a run can have, by Clay's own error for `runs list --status`. */
+export const RUN_STATUSES: readonly string[] = ["pending", "running", "paused", "waiting", "completed", "failed", "cancelled"];
 /** Statuses that spend nothing more. */
 export const SETTLED_RUN: readonly string[] = ["completed", "failed", "cancelled"];
 /** Our own status for a run Clay no longer has: its workflow was deleted, or the run archived. */
@@ -99,6 +108,8 @@ export interface MeteredRun {
 
 /** A spend call that Clay hasn't named every run of (killed, timed out, a partial answer, or a command that returns no run ids). */
 export interface UnlistedCall extends SpendStart {
+  /** The call's own id in the ledger. */
+  id?: string;
   ids: string[];
   /** Rows that started nothing: Clay refused them. */
   notStarted: number;
@@ -125,6 +136,10 @@ export interface PlayMeter {
   /** Build's own test calls, in order: the run Clay named for each, or `lost` when it may have run and named none. */
   buildTests?: { ts: number; runId?: string; lost?: true }[];
 }
+
+/** The most the play's tests may cost: the factory's limit, and what a person added to this play with `gw test-more --credits`. */
+export const creditLimit = (f: Factory, play: Pick<PlayState, "testCredits">): number =>
+  f.config.maxCreditsPerPlay + (play.testCredits ?? []).reduce((n, x) => n + x.credits, 0);
 
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
 
@@ -172,7 +187,7 @@ export function costShape(graph: unknown, workflowId: string, triggers: readonly
 /** Milliseconds since a ledger time. One over a minute ahead means the clock was set back since: any wait from it is over. */
 export const since = (ts: number): number => (ts - Date.now() > 60_000 ? Infinity : Date.now() - ts);
 
-interface MeterLine {
+export interface MeterLine {
   phase?: string;
   callId?: unknown;
   play?: unknown;
@@ -206,16 +221,27 @@ const QUIET_MS = 2_000;
  * a git checkout or a restored backup can keep a file's size and modification time, so the lines are kept only for a file
  * that has been quiet for a moment, and while it has the same change time, which no tool can set.
  */
-function meterLines(path: string): MeterLine[] {
-  if (!existsSync(path)) return [];
+export function meterLines(path: string): MeterLine[] {
+  if (!existsSync(path)) {
+    requireReadable(path); // a link whose file is gone is no empty ledger
+    return [];
+  }
   const { ino, size, mtimeMs, ctimeMs } = statSync(path);
   const file = [ino, size, mtimeMs, ctimeMs].join(" ");
   const quiet = Date.now() - Math.max(mtimeMs, ctimeMs) > QUIET_MS;
   const hit = cache.get(path);
   if (hit?.file === file) return hit.lines;
+  const lines = meterLinesOf(readFileSync(path, "utf8"));
+  if (quiet) cache.set(path, { file, lines });
+  else cache.delete(path);
+  return lines;
+}
+
+/** The same for the text of a ledger, or of its first part. */
+export function meterLinesOf(ledger: string): MeterLine[] {
   const lines: MeterLine[] = [];
-  for (const text of readFileSync(path, "utf8").split("\n")) {
-    if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
+  for (const text of ledger.split("\n")) {
+    if (!text.includes('"callId":') && !text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
     try {
       const line: unknown = JSON.parse(text);
       if (line && typeof line === "object") lines.push(line as MeterLine);
@@ -223,9 +249,17 @@ function meterLines(path: string): MeterLine[] {
       /* a line cut short by a killed process */
     }
   }
-  if (quiet) cache.set(path, { file, lines });
-  else cache.delete(path);
   return lines;
+}
+
+/**
+ * Where a play's own lines begin: what an earlier play of the same name spent isn't this one's. By position, so a clock
+ * set back later hides nothing.
+ */
+export function firstLine(lines: readonly MeterLine[], createdAt: string): number {
+  const born = Date.parse(createdAt);
+  const at = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  return at < 0 ? lines.length : at;
 }
 
 /** The calls that start runs. Up to v0.20.1 the ledger has them without `starts`. */
@@ -279,23 +313,25 @@ function merged(prior: MeteredRun | undefined, next: Omit<RunReading, "runId" | 
   return { ...taken, cost: higher, read: { from: Math.min(from, prior.read.from), to: Math.max(to, prior.read.to) } };
 }
 
-export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
+/**
+ * What is known of the play's runs: from the ledger, and from the play's own signed copy (src/core/spent-record.ts) where
+ * the ledger has lost some of it. `ledgerOnly` leaves the copy out, to say what the ledger alone holds.
+ */
+export function readMeter(f: Factory, ref: PlayRef, mode: string, { ledgerOnly = false } = {}): PlayMeter {
   const play = refString(ref);
   const state = loadPlay(f, ref);
   const runs = new Map<string, MeteredRun>();
   const calls = new Map<string, Call>();
   const listed = new Map<string, RunsListed>();
-  const lines = meterLines(ledgerPath(f, ref.client));
-  // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
-  const born = Date.parse(state.createdAt);
-  const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  const lines = ledgerOnly ? meterLines(ledgerPath(f, ref.client)) : wholeLines(f, state);
+  const first = firstLine(lines, state.createdAt);
   let charged = 0;
   const buildTests = new Map<string, NonNullable<PlayMeter["buildTests"]>[number]>();
   for (const [at, line] of lines.entries()) {
-    if (at < first || first < 0) continue;
+    if (at < first) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
-    // It names the call, not the play.
-    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;
+    // It names the call, not the play. Only one that named no runs has it (ledger.ts, resolveInterruptedCall).
+    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && !call.answered) call.cleared = at;
     if (line.play !== play) continue;
     const ts = Date.parse(String(line.ts));
     // Build's allowance is one for the play: a test in the other mode uses one credit of it.
@@ -391,7 +427,9 @@ export function recordRuns(f: Factory, ref: PlayRef, mode: string, asked: number
     return news ? [{ id, workflowId, ...run }] : [];
   });
   const further = listed && canonical(listed) !== canonical(known.listed.get(listed.workflowId) ?? { workflowId: listed.workflowId });
-  if (runs.length || further) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  if (!runs.length && !further) return;
+  appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  keepSpent(f, ref);
 }
 
 /** Still going, or just started: it can spend more by itself. */
@@ -416,13 +454,13 @@ export function unknownCost(r: MeteredRun): boolean {
 const measured = (r: MeteredRun): boolean => r.kind !== undefined && SETTLED_RUN.includes(r.status) && r.cost !== null && !unknownCost(r);
 
 /**
- * What a run with no known cost counts as: the costliest measured run of the play, or a tenth of the limit while no run
+ * What a run with no known cost counts as: the costliest measured run of the play, or a tenth of `maxCreditsPerPlay` while no run
  * of its own kind and draft is measured (so at most ten such runs), and never less than Clay already reports for it.
  */
-function assumedCost(meter: Pick<PlayMeter, "runs">, run: Pick<MeteredRun, "kind" | "shape" | "cost">, cap: number): number {
+function assumedCost(meter: Pick<PlayMeter, "runs">, run: Pick<MeteredRun, "kind" | "shape" | "cost">, base: number): number {
   const known = [...meter.runs.values()].filter(measured);
   const alike = known.some((r) => r.kind === run.kind && r.shape === run.shape);
-  return Math.max(costOf(run.cost), ...known.map((r) => costOf(r.cost)), alike ? 0 : cap / 10);
+  return Math.max(costOf(run.cost), ...known.map((r) => costOf(r.cost)), alike ? 0 : base / 10);
 }
 
 export interface PlaySpend {
@@ -430,6 +468,8 @@ export interface PlaySpend {
   total: number;
   /** The part of `total` Clay hasn't reported. */
   assumed: number;
+  /** The same by what it is assumed for: a run's id, or the id of a call whose runs Clay never named. */
+  assumedFor: Map<string, number>;
   /** The runs it is assumed for, and how many more rows whose runs Clay never named. */
   runs: MeteredRun[];
   unnamed: number;
@@ -443,21 +483,27 @@ export interface PlaySpend {
  * Everything the play has spent, summed anew from the ledger: what Clay says each of its runs cost, what its seeds
  * charged, and an assumed cost for each run whose cost isn't known and each row whose run Clay never named. No total is
  * kept, so none can be overwritten. `spend` is what v0.20.1 had counted in the play's state; nothing adds to it now.
+ * `base` is the factory's `maxCreditsPerPlay`, which an assumed cost is a tenth of. Credits a person adds to one play
+ * never raise it: more room would then make every unknown run cost more, and nothing would be gained.
  */
-export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted" | "charged">, spend: { actualCredits: number; countedRuns: string[] }, cap: number): PlaySpend {
+export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted" | "charged">, spend: { actualCredits: number; countedRuns: string[] }, base: number): PlaySpend {
   const counted = new Set(spend.countedRuns);
   const all = [...meter.runs.values()];
   const others = all.filter((r) => !r.kind);
   const sum = (list: MeteredRun[]) => list.reduce((n, r) => n + costOf(r.cost), 0);
   const open = all.filter((r) => r.kind && !counted.has(r.runId));
   const reported = spend.actualCredits + (meter.charged ?? 0) - sum(others.filter((r) => counted.has(r.runId))) + sum(open);
-  const extra = (r: MeteredRun) => assumedCost(meter, r, cap) - costOf(r.cost);
+  const extra = (r: MeteredRun) => assumedCost(meter, r, base) - costOf(r.cost);
   const runs = open.filter(unknownCost);
   const late = meter.unlisted.filter((c) => !c.holds);
-  const assumed = runs.reduce((n, r) => n + extra(r), 0) + late.reduce((n, c) => n + c.missing * assumedCost(meter, { ...c, cost: null }, cap), 0);
+  const assumedFor = new Map([
+    ...runs.map((r) => [r.runId, extra(r)] as const),
+    ...late.map((c, i) => [c.id ?? `call ${i}`, c.missing * assumedCost(meter, { ...c, cost: null }, base)] as const),
+  ]);
+  const assumed = [...assumedFor.values()].reduce((a, b) => a + b, 0);
   const found = all.filter((r) => r.found);
   return {
-    total: reported + assumed, assumed, runs, unnamed: late.reduce((n, c) => n + c.missing, 0),
+    total: reported + assumed, assumed, assumedFor, runs, unnamed: late.reduce((n, c) => n + c.missing, 0),
     found: { runs: found, credits: sum(found) + runs.filter((r) => r.found).reduce((n, r) => n + extra(r), 0) },
     others: { runs: others.length, credits: sum(others) },
   };
@@ -497,22 +543,49 @@ export const RUNS_PER_FINISHED = 10;
  * A run that cost under one credit is sized as one credit.
  */
 export function runsThatFit(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: string | null, room: number): { fit: number; highest: number | null; completed: number } {
-  const all = shape === null ? [] : [...meter.runs.values()];
-  const same = all.filter((r) => r.kind === "full" && r.shape === shape);
+  const same = shape === null ? [] : wholeRuns(meter, shape);
   const completed = same.filter((r) => r.status === "completed" && !unknownCost(r)).length;
   if (!completed) return { fit: 1, highest: null, completed };
-  // What an unfinished or paused run has already cost is a floor, so it can only raise the figure.
-  const highest = Math.max(...same.concat(all.filter((r) => r.found && (r.shape ?? shape) === shape)).map((r) => costOf(r.cost)));
+  const highest = costOf(costliestRun(meter, shape).cost);
   return { fit: Math.min(Math.floor(room / Math.max(1, highest)), completed * RUNS_PER_FINISHED), highest, completed };
 }
 
+const wholeRuns = (meter: Pick<PlayMeter, "runs">, shape: MeteredRun["shape"]): MeteredRun[] => [...meter.runs.values()].filter((r) => r.kind === "full" && r.shape === shape);
+
+/**
+ * The costliest run of a draft of which one has completed, finished or not, with those Clay never named. What a failed,
+ * unfinished or paused run has already cost is a floor, so it can only raise the figure.
+ */
+function costliestRun(meter: Pick<PlayMeter, "runs">, shape: MeteredRun["shape"]): MeteredRun {
+  const all = [...wholeRuns(meter, shape), ...[...meter.runs.values()].filter((r) => r.found && (r.shape ?? shape) === shape)];
+  return all.reduce((a, b) => (costOf(b.cost) > costOf(a.cost) ? b : a));
+}
+
+/** What the next whole run of this draft counts as before Clay shows its cost: the costliest finished one, else the assumed cost. */
+export function nextRunCost(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: string | null, base: number): number {
+  return Math.max(1, runsThatFit(meter, shape, 0).highest ?? assumedCost(meter, { kind: "full", shape, cost: null }, base));
+}
+
+/** The shape of the draft that ran last; null when none did, or it couldn't be read. */
+export const lastShape = (meter: Pick<PlayMeter, "runs">): string | null => [...meter.runs.values()].filter((r) => r.kind === "full").at(-1)?.shape ?? null;
+
+/** Seconds until Clay's figure for a run that just finished at 0 credits stands; 0 when none is waiting for that. */
+export function settlesIn(runs: readonly MeteredRun[]): number {
+  return Math.max(0, ...runs.filter(settling).map((r) => Math.ceil((SETTLE_MS - since(r.settledAt!)) / 1000)));
+}
+
+/** It just finished at 0 credits, which Clay may still correct. */
+export const settling = (r: MeteredRun): boolean => !!r.cost && r.settledAt !== undefined && SETTLED_RUN.includes(r.status) && since(r.settledAt) < SETTLE_MS;
+
 export interface MeasuredCredits {
-  /** Completed whole runs of the latest draft that ran. Every figure below is their mean, except `highest`. */
+  /** Completed whole runs of the latest draft that ran. Every figure below is their mean, except `highest` and `top`. */
   runs: number;
   data: number;
   action: number | null;
   total: number;
   highest: number;
+  /** The costliest run of that draft of any outcome. `part`: it didn't finish, so that is only what it had cost by then. */
+  top: { credits: number; part: boolean };
 }
 
 /** What a whole run of the draft measured, or null when none has completed. */
@@ -521,6 +594,7 @@ export function measuredRuns(meter: PlayMeter): MeasuredCredits | null {
   const shape = done.at(-1)?.shape;
   const same = done.filter((r) => r.shape === shape);
   if (!same.length) return null;
+  const top = costliestRun(meter, shape);
   const mean = (of: (c: RunCost) => number) => Math.round((same.reduce((sum, r) => sum + of(r.cost), 0) / same.length) * 10) / 10;
   return {
     runs: same.length,
@@ -528,5 +602,6 @@ export function measuredRuns(meter: PlayMeter): MeasuredCredits | null {
     action: same.every((r) => r.cost.action === null) ? null : mean((c) => c.action ?? 0),
     total: mean(costOf),
     highest: Math.round(Math.max(...same.map((r) => costOf(r.cost))) * 10) / 10,
+    top: { credits: Math.round(costOf(top.cost) * 10) / 10, part: top.status !== "completed" || unknownCost(top) },
   };
 }

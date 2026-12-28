@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
+import type { Factory } from "../core/factory.ts";
+import { readJson, writeJson } from "../core/fsutil.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import { agentName, herdrBin } from "./cli.ts";
 
@@ -13,6 +16,35 @@ import { agentName, herdrBin } from "./cli.ts";
 export function maestroName(ref: PlayRef): string {
   const tag = createHash("sha256").update(refString(ref)).digest("hex").slice(0, 4);
   return agentName(["gwm", ref.id.slice(0, 20), tag]);
+}
+
+/** Where a play's maestro keeps its brief, its settings and gw's record of it: gw's own folder, which no agent may read or edit. */
+export const maestroDir = (f: Pick<Factory, "root">, ref: PlayRef): string => join(f.root, ".greenware", "maestro", `${ref.client}--${ref.id}`);
+
+/**
+ * The pane gw opened for the maestro and what it was last told (ORCHID-781), so a play window that starts again finds the
+ * pane it made, and neither repeats news to the maestro nor loses it.
+ */
+const MaestroRecord = z.object({
+  pane: z.string(),
+  /** Its first message is still to be sent. */
+  introDue: z.boolean(),
+  /** The last news it has (MaestroMessage.key), or null for none. */
+  told: z.string().nullable(),
+});
+export type MaestroRecord = z.infer<typeof MaestroRecord>;
+
+/** Null when there is none, or it can't be read: then gw has no proof that a pane is its own. */
+export function readMaestroRecord(f: Pick<Factory, "root">, ref: PlayRef): MaestroRecord | null {
+  try {
+    return readJson(join(maestroDir(f, ref), "record.json"), MaestroRecord);
+  } catch {
+    return null;
+  }
+}
+
+export function writeMaestroRecord(f: Pick<Factory, "root">, ref: PlayRef, record: MaestroRecord): void {
+  writeJson(join(maestroDir(f, ref), "record.json"), record);
 }
 
 /** A file this young is never stale: its maestro may still be starting and not yet have its Herdr name. */

@@ -1,11 +1,13 @@
+import { gateAList } from "../src/core/gate-asks.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { printDoctor, sharedStatusFilterChecks } from "../src/cli/doctor.ts";
+import { statedByRecording } from "../src/core/agreed.ts";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
-import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { applyAutoApprove, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { expectedReplan } from "../src/core/replan.ts";
@@ -15,7 +17,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { approveShown, decideShown as decideGate, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });
@@ -32,7 +34,7 @@ const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), 
 /** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
 const write = (path: string, value: unknown) => {
   const body = path.endsWith("prereqs.json") && value && typeof value === "object" && !("triggers" in value)
-    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], ...value }
+    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], risks: [], ...value }
     : value;
   writeFileSync(path, JSON.stringify(body));
   if (path.endsWith("prereqs.json")) dropOutputAudience(dirname(path));
@@ -102,7 +104,8 @@ console.log(JSON.stringify({workspace:{id:"ws_demo"},...result}));
   };
 }
 
-function waiverToken(ref: PlayRef, token?: string): string {
+/** The token the plan needs now. A person's approval without one accepts the fields the gate lists; one for another plan is refused. */
+function waiverToken(ref: PlayRef, token = "0".repeat(64)): string {
   try {
     decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "yes, proceed", waiveFieldBudget: token });
   } catch (e) {
@@ -220,7 +223,7 @@ test("two plays of one client hold their records in separate status fields", asy
   expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(7);
 }, 30_000);
 
-test("Gate A requires a fresh explicit waiver before any creation; filters resolve on the correct entity", async () => {
+test("a field budget waiver for another plan is refused before any creation, and a standing approval gives none; filters resolve on the correct entity", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("first");
   const dir = playDir(t.f, ref);
@@ -315,6 +318,21 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });
 
+test("a person's approval accepts the new fields the gate lists, and records which", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("listed");
+  const dir = playDir(t.f, ref);
+  fakeWorkspace();
+  write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
+  const list = gateAList(t.f, loadPlay(t.f, ref)).accepts;
+  expect(list.map((x) => x.kind)).toEqual(["field_budget"]);
+  expect(list[0]!.what).toContain(six[5]!.name);
+  approveShown(t.f, ref);
+  const approval = loadApproval(t.f, ref, "A")!;
+  expect(approval.acceptedByYes).toEqual(list);
+  expect(approval.fieldBudgetWaiver?.newFields.some((x) => x.includes(six[5]!.name))).toBe(true);
+}, 30_000);
+
 test("a second play reuses the first play's shared ledger ids, and a replan cannot reset its creation budget", async () => {
   t = tempFactory({ gold: true });
   const one = await atGate("one");
@@ -332,6 +350,7 @@ test("a second play reuses the first play's shared ledger ids, and a replan cann
   const dir = playDir(t.f, one);
   const rerun = { name: "replan", async runStage() {
     write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
+    statedByRecording(dir, "plan", loadPlay(t.f, one).idea);
     dropOutputAudience(dir);
     rewriteOutputs(dir, ["plan.md", "workflow.mmd"]);
     return { ok: true };

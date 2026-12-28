@@ -3,6 +3,7 @@ import { clayxTestData, type TestDataRequest } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { loadPlay, type PlayRef } from "./play.ts";
+import { parseExact } from "./row-source.ts";
 import { SignalEvent, SignalEvents } from "./schemas.ts";
 
 /** Rows travel as one `--rows` argument, so they stay well under the kernel's per-argument limit (128 KiB). */
@@ -12,7 +13,7 @@ const MAX_SIGNAL_ROWS_BYTES = 100_000;
 export function signalEventRows(text: string): string {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = parseExact(text);
   } catch (e) {
     throw new FactoryError(`--signal-event: not valid JSON (${(e as Error).message})`);
   }

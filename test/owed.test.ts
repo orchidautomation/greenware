@@ -6,20 +6,23 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { confirmedLines } from "../src/core/confirmed.ts";
+import { noteDraftValues } from "../src/core/draft-values.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
-import { checkOwedTodos, connectionIn, owedLines, owedTodos, readProvesIt, withOwedSection } from "../src/core/owed.ts";
+import { checkOwedTodos, connectionIn, owedLines, owedTodos, withOwedSection } from "../src/core/owed.ts";
+import { readProvesIt } from "../src/core/todo-values.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
+import { givenValues, loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
+import { signSnapshot } from "./twin-post-publish.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -34,13 +37,14 @@ afterEach(() => {
 });
 
 const scripted = new ScriptedRunner("lookalikes");
+/** Each of these to-dos is something to do, and brings nothing back: its plan says so. */
 const planned = (external: object[]): Runner => ({
   name: "scripted",
   runStage: async (ctx) => {
     const r = await scripted.runStage(ctx);
     if (ctx.stage === "plan") {
       const p = join(ctx.dir, "prereqs.json");
-      writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external }));
+      writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: external.map((x) => ({ brings: "nothing", ...x })) }));
     }
     return r;
   },
@@ -57,8 +61,12 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   return ref;
 }
-const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
+const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
+/** Gate B's lines from the first about what waits for a person, as deep as they are under it. */
+const shown = (ref: PlayRef) => {
+  const all = gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text.slice(2));
+  return all.slice(all.findIndex((l) => l.startsWith("Still needs you")));
+};
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
 const slack = { key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" };
@@ -67,7 +75,7 @@ const SETUP = { appliedAt: "2026-12-01T00:00:00.000Z", fields: {}, audiences: {}
 const org = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch" };
 const channel = { key: "slack.channel", what: "Create the #ae-lookalikes Slack channel", neededBy: "launch" };
 
-test("Gate B leads with every open to-do, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
+test("Gate B lists every open to-do together, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
   t = tempFactory();
   const ref = await atGateB([channel, slack, list, org]);
   const lines = shown(ref);
@@ -82,9 +90,12 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   expect(loadPlay(t.f, ref).statusMessage).toContain("or approve with --ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org to publish anyway");
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
-  expect(next.reason).toStartWith("first tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
-  expect(next.command).not.toContain("--ack-todo");
-  expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
+  expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
+  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
+  expect(next.command).toBeNull();
+  expect(next.alternatives![0]!.command).toStartWith("gw todo done acme/p slack.channel && gw todo done acme/p slack.connect && gw todo done acme/p champion.list && gw todo done acme/p salesforce.org && gw approve acme/p --gate B ");
+  expect(next.alternatives![0]!.command).not.toContain("--ack-todo");
+  expect(next.alternatives![1]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.
   expect(() => approveB(ref)).toThrow(/4 things only you can supply are still missing: slack\.channel .*slack\.connect .*champion\.list .*salesforce\.org .*--ack-todo salesforce\.org/);
   expect(existsSync(join(playDir(t.f, ref), "approvals", "B.json"))).toBe(false);
@@ -168,7 +179,7 @@ test("a connection that turned up before Build doesn't stop it, and what else th
     await advance(t.f, ref, { runner: planned([]) });
     // Planned while Clay had no such connection; it has one by the time Build starts.
     const p = join(playDir(t.f, ref), "prereqs.json");
-    writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: [{ key: "crm.connect", what, neededBy, reason: "connection_missing", connection: "salesforce" }] }));
+    writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: [{ key: "crm.connect", what, neededBy, reason: "connection_missing", connection: "salesforce", brings: "nothing" }] }));
     decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history", ...(neededBy === "build" ? { ackTodos: ["crm.connect"] } : {}) });
     expect(await advance(t.f, ref, { runner: planned([]), maxSteps: 30 })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(loadSetup(t.f, ref)!.external[0]).toMatchObject({ key: "crm.connect", status: "pending" });
@@ -187,7 +198,7 @@ test("a connection that turned up before Build doesn't stop it, and what else th
   }
 });
 
-test("a value recorded after the publish stays listed: the live workflow doesn't have it", async () => {
+test("a value the live workflow doesn't show stays listed, whenever it was recorded", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "x", { id: "p" });
   const dir = playDir(t.f, ref);
@@ -196,11 +207,14 @@ test("a value recorded after the publish stays listed: the live workflow doesn't
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ external: [todo] }));
   const recorded = (doneAt: string) => writeSignedRecord(t.f, join(dir, "setup.json"), "setup.json", { ...SETUP, external: [{ key: todo.key, what: todo.what, neededBy: "launch", status: "done", value: "C0123", doneBy: "dana", doneAt }] });
   savePlay(t.f, { ...loadPlay(t.f, ref), deliverable: "workflow", stage: "document", status: "done" });
-  recorded(day(1));
+  writeSignedRecord(t.f, join(dir, "snapshot.json"), "snapshot.json", { play: "acme/p", workflowId: "wf_1", snapshotId: "s_1", takenAt: day(2), estimatedCredits: null });
   writeFileSync(join(dir, "published.json"), JSON.stringify({ workflowId: "wf_1", publishedAt: day(2) }));
-  expect(owedTodos(t.f, ref)).toEqual([]);
+  // Recorded before that draft, and no step of it holds the value.
+  recorded(day(1));
+  noteDraftValues(t.f, ref, "s_1", { nodes: [] }, givenValues(t.f, ref));
+  expect(owedTodos(t.f, ref)).toEqual([expect.objectContaining({ key: "slack.channel", without: expect.stringContaining("gw can't see review_channel in the live workflow") })]);
   recorded(day(3));
-  expect(owedTodos(t.f, ref)).toEqual([expect.objectContaining({ key: "slack.channel", without: "the live workflow doesn't have the value: it was recorded on 2026-12-03, after the publish", command: 'gw idea acme "change acme/p: use the value recorded for slack.channel"' })]);
+  expect(owedTodos(t.f, ref)).toEqual([expect.objectContaining({ key: "slack.channel", without: "the live workflow doesn't have the value: it was recorded on 2026-12-03, after the draft it was published from was built", command: 'gw idea acme "change acme/p: use the value recorded for slack.channel"' })]);
   expect(owedLines(t.f, loadPlay(t.f, ref)).map((l) => l.text).at(-1)).toStartWith("    to put it in: gw idea acme");
   // Recorded on the live play by the person: the answer says it isn't live either.
   recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "C0999" });
@@ -224,6 +238,11 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
     { key: "crm.optional", what: "Connect HubSpot in Clay", neededBy: "launch", required: false },
   ] }));
   expect(owedTodos(t.f, ref).map((x) => [x.key, x.holds])).toEqual([["legal.eu", true], ["crm.webhook", true], ["table.leads", true], ["kill.switch", true], ["gold.moves", true], ["note.owner", true], ["signal.job_change.resume", false], ["form.webhook", false], ["table.accounts", false], ["crm.optional", false]]);
+  // Gate B says which ones the plan leaves for after go-live, the one it can't leave included.
+  const shown = owedLines(t.f, loadPlay(t.f, ref)).map((l) => l.text);
+  expect(shown).toContain("  signal.job_change.resume (after go-live): Decide whether to resume the signal");
+  expect(shown).toContain("  table.leads (after go-live, says the plan, but the workflow needs it to run): The table id");
+  expect(shown.filter((l) => l.includes("(after go-live"))).toHaveLength(4);
   const of = (key: string) => owedTodos(t.f, ref).find((x) => x.key === key)!;
   expect(["crm.webhook", "table.leads"].map((key) => of(key).needsValue)).toEqual([true, true]);
   expect(of("note.owner").without).toBe("Every handoff holds as owner_left");
@@ -231,8 +250,30 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
 });
 
 test("the section in ops.md and the README is replaced, never repeated, and leaves the rest as it was", () => {
-  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
+  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, afterGoLive: false, needsValue: false, acknowledged: false, brings: "nothing" as const, command: "gw todo done acme/p a" }];
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");
+});
+
+test("a to-do that turns the play on says that nothing runs before the start date its trigger holds (ORCHID-799)", async () => {
+  t = tempFactory();
+  const ref = await atGateB([{ key: "play.start", what: "Set the start date in Clay", neededBy: "launch" }, channel]);
+  const said = () => owedTodos(t.f, ref).filter((x) => ["play.start", "slack.channel"].includes(x.key)).map((x) => x.without);
+  const starts = (startDate: string) => signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate, timezone: "UTC" } })));
+  const unsaid = "the plan doesn't say what depends on it";
+  starts("2099-01-05");
+  expect(said()).toEqual(["nothing runs before 2099-01-05 (UTC), by the start date in its trigger's settings", unsaid]);
+  starts("2020-01-05");
+  expect(said()).toEqual([unsaid, unsaid]);
+});
+
+test("a to-do that only names a trigger or a schedule promises nothing about when it runs", async () => {
+  t = tempFactory();
+  const turnsOn = ["Turn on the workflow", "Turn the weekly schedule on", "Switch its trigger on in Clay", "Change the start date to the day you want", "Enable the trigger"];
+  const names = ["Check that the trigger's filter leaves out hospitals", "Schedule a call with the RevOps lead", "Agree the schedule with sales", "Confirm which trigger the team wants", "Turn on the sequence in Smartlead", "Turn on the trigger in HubSpot that tags them", "Tell the team the start date"];
+  const ref = await atGateB([...turnsOn, ...names].map((what, i) => ({ key: `play.todo_${i}`, what, neededBy: "launch" as const })));
+  signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate: "2099-01-05", timezone: "UTC" } })));
+  const promised = owedTodos(t.f, ref).filter((x) => x.without.startsWith("nothing runs before")).map((x) => x.what);
+  expect(promised).toEqual(turnsOn);
 });

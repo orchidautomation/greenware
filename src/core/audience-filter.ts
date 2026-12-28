@@ -1,16 +1,34 @@
 /** Saved audience filter ASTs: comparing a saved one with a reviewed one, and showing a person what differs. */
 import { canonical } from "./integrity.ts";
+import { hiddenSays } from "./kept-filter.ts";
 
 const RELATIVE_DATE = new Set(["WithinLast", "NotWithinLast", "WithinNext", "NotWithinNext"]);
 
+/** The moment a timestamp with its time zone names, in milliseconds; null for anything else, a day alone included. */
+export function moment(text: string): number | null {
+  // Digits past the milliseconds are read only when they are zeros, so two different moments never read as one.
+  const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d(?::\d\d)?)(?:(\.\d{1,3})0*)?(Z|[+-]\d\d:\d\d)$/i.exec(text);
+  if (!m) return null;
+  // 2026-02-30 is no day, though some parsers read it as March.
+  const day = Date.parse(`${m[1]}T00:00:00Z`);
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== m[1]) return null;
+  const at = Date.parse(`${m[1]}T${m[2]}${m[3] ?? ""}${m[4]}`);
+  return Number.isNaN(at) ? null : at;
+}
+
 /**
- * One spelling for a relative-date window: a numeric value, a singular time unit, and weeks as days (a rolling week
- * is exactly seven days). Months keep their unit, since their length varies.
+ * One spelling for a date condition. A relative window: a numeric value, a singular time unit, and weeks as days (a
+ * rolling week is exactly seven days); months keep their unit, since their length varies. After and Before a timestamp:
+ * the moment, so `T00:00:00Z` is `T00:00:00.000Z`.
  */
-export function normalizeRelativeDates(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(normalizeRelativeDates);
+export function normalizeDates(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(normalizeDates);
   if (!node || typeof node !== "object") return node;
-  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, normalizeRelativeDates(v)]));
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, normalizeDates(v)]));
+  if ((out.operator === "After" || out.operator === "Before") && typeof out.value === "string") {
+    const at = moment(out.value);
+    return at === null ? out : { ...out, value: new Date(at).toISOString() };
+  }
   if (typeof out.operator !== "string" || !RELATIVE_DATE.has(out.operator)) return out;
   const value = typeof out.value === "string" && /^\d+$/.test(out.value) ? Number(out.value) : out.value;
   const unit = typeof out.timeUnit === "string" ? out.timeUnit.replace(/s$/, "") : out.timeUnit;
@@ -18,9 +36,9 @@ export function normalizeRelativeDates(node: unknown): unknown {
   return { ...out, value, timeUnit: unit };
 }
 
-/** Whether two filters describe the same cut: equal, up to how a relative-date window is spelled. */
+/** Whether two filters describe the same cut: equal, up to how a date is spelled. */
 export function sameFilter(a: unknown, b: unknown): boolean {
-  return canonical(normalizeRelativeDates(a) ?? null) === canonical(normalizeRelativeDates(b) ?? null);
+  return canonical(normalizeDates(a) ?? null) === canonical(normalizeDates(b) ?? null);
 }
 
 const word = (v: unknown) => (typeof v === "string" && /^[\w.-]+$/.test(v) ? v : JSON.stringify(v));
@@ -31,12 +49,12 @@ export function filterLines(node: unknown, depth = 0): string[] {
   if (!node || typeof node !== "object" || Array.isArray(node)) return [pad + JSON.stringify(node)];
   const { type, combinationMode, items, condition, dataPath, key, operator, value, timeUnit, id: _ui, ...rest } = node as Record<string, unknown>;
   const path = Array.isArray(dataPath) ? dataPath.map(word).join(".") : undefined;
+  const hidden = hiddenSays(operator, value);
   const parts = [
     // A dataPath that isn't a list is still shown, so it can't change unseen.
     path ?? (dataPath !== undefined ? `dataPath=${JSON.stringify(dataPath)}` : undefined),
     key !== undefined && !(Array.isArray(dataPath) && key === dataPath.at(-1)) ? `key=${word(key)}` : undefined,
-    operator !== undefined ? word(operator) : undefined,
-    value !== undefined ? JSON.stringify(value) : undefined,
+    ...(hidden ? [hidden] : [operator !== undefined ? word(operator) : undefined, value !== undefined ? JSON.stringify(value) : undefined]),
     timeUnit !== undefined ? word(timeUnit) : undefined,
     ...Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${word(k)}=${JSON.stringify(v)}`),
   ].filter((p): p is string => p !== undefined);

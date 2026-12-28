@@ -12,7 +12,7 @@ import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { loadApproval, setAside } from "../src/core/gates.ts";
-import { appendEvent, createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { appendEvent, createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -258,9 +258,9 @@ describe("the inbox groups questions by play", () => {
 });
 
 /** The board, reading its list again every 40 ms, with what its keys started. */
-async function liveBoard() {
+async function liveBoard(width = 180, height = 44) {
   const retried: string[] = [];
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={40} links={false} actions={{ kick: () => {}, retry: (r) => retried.push(`${r.client}/${r.id}`), quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={40} links={false} actions={{ kick: () => {}, retry: (r) => retried.push(`${r.client}/${r.id}`), quit: () => {} }} />, { width, height }));
   const until = async (text: string | RegExp) => {
     for (let i = 0; i < 500; i++) {
       await s.renderOnce();
@@ -277,8 +277,13 @@ async function liveBoard() {
       await s.renderOnce();
     }
   };
+  /** Page down to the end of the review an approve prompt shows, as a person has to before the board takes a yes. */
+  const readOn = async () => {
+    for (let i = 0; i < 60 && s.captureCharFrame().includes("read to the end to approve"); i++) await press("\x1b[6~");
+    expect(s.captureCharFrame()).not.toContain("read to the end to approve");
+  };
   await s.renderOnce();
-  return { s, until, press, retried };
+  return { s, until, press, readOn, retried };
 }
 
 test("the cursor stays on the question and play chosen when another process takes rows away; a key on a row that is gone does nothing (ORCHID-756)", async () => {
@@ -327,9 +332,10 @@ test("a plan changed while the board's approve prompt is open is not approved (O
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
-  const { s, press, until } = await liveBoard();
+  const { s, press, until, readOn } = await liveBoard();
   await press("a");
   await until("Type approve to confirm");
+  await readOn();
   appendFileSync(join(playDir(t.f, ref), "plan.md"), "\n- Route every lead to one AE.\n");
   await s.mockInput.typeText("approve");
   s.mockInput.pressEnter();
@@ -339,7 +345,7 @@ test("a plan changed while the board's approve prompt is open is not approved (O
 });
 
 /** The live board at a play's Gate A, with `words` typed after approve and refused. */
-async function refusedOnBoard(words: string, needsRuling?: string, shown = words) {
+async function refusedOnBoard(words: string, needsRuling?: string, shown = words, aside?: string) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
@@ -347,7 +353,8 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   if (needsRuling) writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), needsRuling);
-  const { s, press, until } = await liveBoard();
+  if (aside) savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside } });
+  const { s, press, until, readOn } = await liveBoard(180, 24);
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
     s.mockInput.pressEnter();
@@ -357,16 +364,17 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   await say(`approve, ${words}`);
   const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
   expect(frame).toContain(shown);
-  expect(frame).toContain(needsRuling ? "reject · cancel" : "as is · approve · reject · cancel");
+  expect(frame).toContain(needsRuling ? "reject · cancel" : aside ? "as is · reject · cancel" : "as is · approve · reject · cancel");
   expect(frame.includes("as is ·")).toBe(!needsRuling);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  return { ref, say, until };
+  return { ref, say, until, readOn };
 }
 
 const WORDS = "Bob in finance wants his own copy";
 
 test("the board keeps refused words on screen; as is approves with them on record (ORCHID-756)", async () => {
-  const { ref, say, until } = await refusedOnBoard(WORDS);
+  const { ref, say, until, readOn } = await refusedOnBoard(WORDS);
+  await readOn();
   await say("as is");
   await until("change nothing");
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: WORDS });
@@ -374,14 +382,18 @@ test("the board keeps refused words on screen; as is approves with them on recor
 });
 
 test("approve after refused words on the board records that they were set aside (ORCHID-756)", async () => {
-  const { ref, say, until } = await refusedOnBoard(WORDS);
+  const { ref, say, until, readOn } = await refusedOnBoard(WORDS);
+  await readOn();
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: setAside(WORDS) });
 });
 
 test("a ruling that decides nothing can't be approved past on the board, with as is or approve (ORCHID-756)", async () => {
-  const { ref, say, until } = await refusedOnBoard("1: ?", "1. Keep the 25 cap per seed? Recommended: yes.\n");
+  const { ref, say, until, readOn } = await refusedOnBoard("1: ?", "1. Keep the 25 cap per seed? Recommended: yes.\n");
+  await say("approve");
+  expect((await until("Not approved yet")).replace(/\s+/g, " ")).toContain('then type your ruling on 1. Your words are kept: "1: ?"');
+  await readOn();
   await say("approve");
   await until("decisions only you can make");
   await say("as is");
@@ -391,20 +403,37 @@ test("a ruling that decides nothing can't be approved past on the board, with as
   // The decision itself goes through, with the words before it on record.
   await say("1: 25");
   await until("your ruling goes along");
+  await readOn();
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
 });
 
-test("a changed answer to a repeated number is the ruling on the board, not set aside (ORCHID-756)", async () => {
-  const { ref, say, until } = await refusedOnBoard("1: yes; 2: no; 1: 25", "## Cap\n1. Keep the 25 cap? Recommended: yes.\n## EU\n1. Mail EU contacts? Recommended: no.\n", 'Your words: "1: 25"');
+test("an answer about the planner's text is shown back on the board, and counts only with as is (ORCHID-775)", async () => {
+  const { ref, say, until, readOn } = await refusedOnBoard("1: none of it", undefined, undefined, "People who opted out are in the list.");
+  await say("approve");
+  await until("approve alone");
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  // Asked before the end was on screen: the word that will count is named, and what they typed stays on screen.
+  await say("as is");
+  const early = (await until("Not approved yet")).replace(/\s+/g, " ");
+  expect(early).toContain('to its end, then type as is. Your words are kept: "1: none of it"');
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  await readOn();
+  await say("as is");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: none of it" });
+});
+
+test("one answer typed after two that differ is the ruling on the board, and the other one is set aside (ORCHID-756)", async () => {
+  const { ref, say, until, readOn } = await refusedOnBoard("1: yes; 2: no; 1: 25", "## Cap\n1. Keep the 25 cap? Recommended: yes.\n## EU\n1. Mail EU contacts? Recommended: no.\n", 'Your words: "1: yes; 1: 25"');
   await say("1: 25");
   await until("your rulings go along");
+  await readOn();
   await say("approve");
   await until("Approved");
   const comment = loadApproval(t.f, ref, "A")!.comment!;
-  expect(comment).toStartWith("2: no\n1: 25");
-  expect(comment).not.toContain("set aside");
+  expect(comment).toBe(`2: no\n1: 25\n${setAside("1: yes")}`);
 });
 
 test("two rulings typed one after the other on the board both reach the signed approval and Build (ORCHID-756)", async () => {
@@ -415,7 +444,7 @@ test("two rulings typed one after the other on the board both reach the signed a
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Keep the 25 cap per seed? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n3. Post to Slack? Recommended: yes.\n");
-  const { s, press, until } = await liveBoard();
+  const { s, press, until, readOn } = await liveBoard(180, 24);
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
     s.mockInput.pressEnter();
@@ -426,6 +455,7 @@ test("two rulings typed one after the other on the board both reach the signed a
   await say("1: no");
   expect(await flat("Still open")).toContain("2. Mail EU contacts?");
   // Approving now would leave 2 and 3 open.
+  await readOn();
   await say("approve");
   expect(await flat("cancel to leave it")).toContain("3. Post to Slack?");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
@@ -436,15 +466,44 @@ test("two rulings typed one after the other on the board both reach the signed a
   await flat("Type approve on its own");
   await say("1: only for US seeds");
   expect(await flat("1: only for US seeds")).toContain('"2: no; 3: weekly; 1: only for US seeds"');
+  await readOn();
   await say("approve");
   expect(await flat("Build follows")).toContain("2. Mail EU contacts? → no");
   const rulings = "2: no\n3: weekly\n1: only for US seeds";
   const comment = loadApproval(t.f, ref, "A")!.comment!;
   expect(comment).toStartWith(rulings);
-  expect(comment.split("set aside")[1] ?? "").not.toMatch(/1:|2:|weekly/);
+  // What the last answer replaced stays on record, and Build isn't told it.
+  expect(comment).toEndWith(setAside("3: ask the client\n1: no"));
   const dir = join(playDir(t.f, ref), "feedback");
   const file = readdirSync(dir).find((n) => n.startsWith("gate-A-rulings-"))!;
   expect(readFileSync(join(dir, file), "utf8")).toEndWith(`\n\n${rulings}\n`);
+});
+
+test("words so long that they push the review off an 80x24 board give way to it at the next key, and are still approved with (ORCHID-784)", async () => {
+  const long = "Bob in finance wants his own copy of the list every Monday morning, sorted by region, ".repeat(9).trim();
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  const { s, press, until, readOn } = await liveBoard(80, 24);
+  const say = async (text: string) => {
+    await s.mockInput.typeText(text);
+    s.mockInput.pressEnter();
+  };
+  await press("a");
+  await until("Type approve to confirm");
+  await say(`approve, ${long}`);
+  expect(await until("Nothing was approved")).not.toContain("too small");
+  await press("\x1b[6~");
+  await until("read to the end to approve");
+  await say("as is");
+  expect((await until("Not approved yet")).replace(/\s+/g, " ")).toContain("then type as is. Your words are kept: \"Bob in finance");
+  await readOn();
+  await say("as is");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: long });
 });
 
 test("reject after refused words on the board sends them back, and cancel leaves the gate as it was (ORCHID-756)", async () => {

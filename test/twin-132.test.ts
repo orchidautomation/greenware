@@ -181,8 +181,9 @@ test("a twin of the 1.23.0 CLI refuses what 1.32.0 added, as that CLI does", () 
 });
 
 test("a 1.32 command the twin still doesn't model returns null, so clayx falls back as for any unmodelled command", () => {
-  expect(run(["sequences", "list"]).code).toBeNull();
   expect(run(["sequences", "pause", "seq_1"]).code).toBeNull();
+  // Its neighbour is modelled: the test guard asks for it before a test writes to Audiences (ORCHID-752).
+  expect(run(["sequences", "list"])).toMatchObject({ code: 0, json: { data: [] } });
 });
 
 // Through clayx, now that the pinned catalog knows the outputs commands (ORCHID 574): they are build commands, scoped
@@ -215,6 +216,7 @@ test("a function play's Build may set its own unpublished draft's outputs throug
   writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "function-01" });
   gw("run", "acme/function-01");
+  gw("show", "acme/function-01");
   gw("approve", "acme/function-01", "--gate", "A", "--no-run");
   // Build is the running stage, as when the engine runs its agent; the agent's calls go through clayx.
   const play = loadPlay(t.f, ref);

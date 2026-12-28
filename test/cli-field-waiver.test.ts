@@ -30,11 +30,14 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     const approve = (...args: string[]) => gw("approve", "small", "--gate", "A", ...args);
     const ledger = join(f.root, "clients", "acme", "ledger.jsonl");
     const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => callRecord(line) && line.includes('"gate_a"') && line.includes('"create"')).length;
-    const noGold = approve("--waive-field-budget", "0");
-    expect(noGold.err).toContain("--waive-gold");
-    expect(loadSetup(f, ref)).toBeNull();
-    expect(creates()).toBe(0);
-    const held = approve("--waive-gold", "No labels for this pilot");
+    // Nobody was shown the review: the command under it leaves out a token typed for another proposal, and a yes to it covers the fields it lists.
+    const unseen = approve("--waive-gold", "Going ahead without past results", "--waive-field-budget", "0");
+    expect([unseen.code, creates()]).toEqual([1, 0]);
+    expect(unseen.err.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5");
+    expect(unseen.err).toMatch(/gw approve \S+ --gate A .*--expect [a-f0-9]{64}/);
+    expect(unseen.err).not.toContain("--waive-field-budget");
+    // A token typed for another proposal is refused, with this one's.
+    const held = approve("--waive-gold", "Going ahead without past results", "--waive-field-budget", "0");
     expect(held.code).not.toBe(0);
     expect(creates()).toBe(0);
     expect(loadSetup(f, ref)).toBeNull();
@@ -42,10 +45,15 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(token).toBeDefined();
     expect(loadPlay(f, ref).status).toBe("gate");
     expect(loadApproval(f, ref, "A")).toBeNull();
-    const ok = approve("--waive-gold", "No labels for this pilot", "--waive-field-budget", token!);
+    // The gate lists the fields, so approving accepts exactly those, and the record says it was shown, not typed.
+    const shown = gw("show", "small").out;
+    expect(shown.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5: companies:[GREENWARE] Exception 1,");
+    const reviewed = /gw approve \S+ --gate A .*--expect ([a-f0-9]{64})/.exec(shown)?.[1];
+    expect(reviewed).toBeDefined();
+    const ok = approve("--waive-gold", "Going ahead without past results", "--expect", reviewed!);
     expect(ok.code).toBe(0);
     expect(creates()).toBeGreaterThan(0);
-    expect(loadApproval(f, ref, "A")?.waiveGold).toBe("No labels for this pilot");
+    expect(loadApproval(f, ref, "A")?.waiveGold).toBe("Going ahead without past results");
     const setup = loadSetup(f, ref)!;
     expect(new Set(extra.map(({ name }) => setup.fields[name])).size).toBe(6);
     expect(loadApproval(f, ref, "A")?.fieldBudgetWaiver?.token).toBe(token!);
@@ -60,7 +68,8 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(nodes.find((n) => n.name === "Run output: held:pending_ae_review")?.incomingEdges).toEqual(expect.arrayContaining([
       expect.objectContaining({ isDefaultRoute: true }), expect.objectContaining({ sourceNode: write.id }),
     ]));
-    expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards").code).toBe(0);
+    gw("show", "small");
+    expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A2", "--ack-no-standards").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");
     expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);
     expect(gw("action", "small", "--confirm", "--acknowledge-unowned", "audseg_closedwon45d", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}').out).toContain("Paused");

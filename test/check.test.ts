@@ -1,17 +1,18 @@
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as briefs from "../src/core/briefs.ts";
 import { checkAll, checkClient, checkProblems, checkCachePath, schedulePeriodHours, uncheckedPlays } from "../src/core/check.ts";
-import { creditEstimate } from "../src/core/credits.ts";
+import { creditEstimate, planVolume } from "../src/core/credits.ts";
 import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { injectFault, clearFaults } from "../src/clay/twin-faults.ts";
+import { FUNCTION_RECORD } from "../src/core/function-records.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { acknowledge, parseDuration } from "../src/core/inbox-acks.ts";
-import { loadPlay, savePlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay, type PlayRef } from "../src/core/play.ts";
 import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
-import { addRuns, pauseTriggers, publishedPlay, republishEdited, schedule, unpublish } from "./twin-post-publish.ts";
+import { addRuns, liveSnapshot, pauseTriggers, publishedPlay, republishEdited, schedule, signSnapshot, unpublish } from "./twin-post-publish.ts";
 
 // The post-publish check behind the triage inbox (ORCHID-280), on twin fixtures. One play is published once; each
 // test starts from a copy of that factory and changes the twin the way live Clay would change.
@@ -91,7 +92,13 @@ test("off: unpublished in Clay", () => {
   checkClient(t.f, "acme");
   const items = listInbox(t.f);
   expect(items).toHaveLength(1); // off says it all: a workflow that's off isn't also "broken"
-  expect(items[0]).toMatchObject({ kind: "off", title: `off in Clay: unpublished since Greenware published it on ${publishedAt.slice(0, 10)}` });
+  // Clay still shows its trigger live, and nobody has tried whether that starts an unpublished workflow.
+  const title = `off in Clay: unpublished since Greenware published it on ${publishedAt.slice(0, 10)}`;
+  expect(items[0]).toMatchObject({ kind: "off", title: `${title}; not confirmed that nothing can start it`, next: "gw pause acme/lookalikes", detail: expect.stringContaining("unpublished; not confirmed that its live trigger can't start it") });
+  pauseTriggers(t.f, wf);
+  checkClient(t.f, "acme");
+  items.splice(0, 1, ...listInbox(t.f));
+  expect(items).toEqual([expect.objectContaining({ kind: "off", title })]);
   expect(items[0]!.next).toBe('gw inbox ack off:acme/lookalikes --reason "<why it is off>"');
 });
 
@@ -115,19 +122,116 @@ test("spend: runs cost well over the per-run estimate", () => {
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 4.0× the ~${est.total}/run measured in tests`);
+  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 3.5× what Gate B said: about 14 to 16 credits a run`);
   expect(item!.next).toBe(`gw clay --client acme workflows analysis runs ${wf}`);
 });
 
 test("spend: each run on estimate, but far more runs than the month was planned for", () => {
   const est = creditEstimate(t.f, ref)!;
-  // A run is one record: each costs what Gate A priced, yet the volume is many months' worth.
-  const many = Math.ceil((est.perMonth! * 3) / est.total!);
+  // A run is one record: each costs what the tests did, yet there are many months' worth of them. This draft names no
+  // audience, so Gate B couldn't say what a month costs, and the runs are held against the plan's.
+  const many = planVolume(t.f, ref)! * 3;
   addRuns(t.f, wf, Array.from({ length: many }, () => ({ status: "completed" as const, credits: est.total! })));
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toMatch(new RegExp(`credits since \\d{4}-\\d\\d-\\d\\d, \\d+(\\.\\d)?× the ~${est.perMonth}/month projected from tests$`));
+  expect(item!.title).toMatch(/^\d+ runs for ~\d+ credits since \d{4}-\d\d-\d\d, \d+(\.\d)?× the plan's 33 runs a month$/);
+});
+
+test("spend: with no month's cost and no number of runs in the plan, gw check says that a month can't be compared", () => {
+  const est = creditEstimate(t.f, ref)!;
+  const notes = () => checkClient(t.f, "acme").plays[0]!.notes ?? [];
+  // Gate B couldn't say what a month costs, and the plan's runs are there to hold against.
+  expect(notes()).toEqual([]);
+  const plan = join(playDir(t.f, ref), "plan.md");
+  const text = readFileSync(plan, "utf8");
+  writeFileSync(plan, text.replace(/^## Cost estimate[\s\S]*?(?=^## )/m, "## Cost estimate\n\nNot known yet.\n\n"));
+  expect(planVolume(t.f, ref)).toBeNull();
+  // It hasn't run since it was published, so it has spent nothing to compare.
+  expect(notes()).toEqual([]);
+  addRuns(t.f, wf, [{ status: "completed", credits: est.total! }]);
+  const said = "what it spends in a month can't be compared: what a month costs wasn't known at Gate B, and the plan doesn't say how many runs a month it counts on";
+  expect(notes()).toEqual([said]);
+  // It is no fault of the play, and one run is still held against what a run cost.
+  expect(kinds()).not.toContain("spend");
+  addRuns(t.f, wf, Array.from({ length: 3 }, () => ({ status: "completed" as const, credits: est.total! * 4 })));
+  expect(notes()).toEqual([said]);
+  expect(listInbox(t.f).find((x) => x.kind === "spend")!.title).toContain("what Gate B said: about 14 to 16 credits a run");
+});
+
+/** The same workflow, live for a play that no whole test run was ever measured for. `cost`: its plan's section; `clay`: Clay's estimate of a run. */
+function unmeasured(cost: string, clay?: number) {
+  const { publishedSnapshotId } = JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")) as { publishedSnapshotId: string };
+  const functions = readFileSync(join(playDir(t.f, ref), FUNCTION_RECORD), "utf8");
+  rmSync(playDir(t.f, ref), { recursive: true });
+  const play = createPlay(t.f, "acme", "lookalikes of closed-won", { id: "unmeasured" });
+  savePlay(t.f, { ...play, status: "done" });
+  writeFileSync(join(playDir(t.f, play), "published.json"), JSON.stringify({ workflowId: wf, publishedSnapshotId, publishedAt }));
+  writeFileSync(join(playDir(t.f, play), "plan.md"), `# Plan\n\n## Cost estimate\n\n${cost}\n\n## Steps\n`);
+  writeFileSync(join(playDir(t.f, play), FUNCTION_RECORD), functions);
+  liveSnapshot(t.f, play, wf, publishedSnapshotId);
+  if (clay !== undefined) signSnapshot(t.f, play, (s) => void (s.estimatedCredits = { data: clay, action: 0, hasFanOut: false }));
+  const ran = (n: number, credits: number) => addRuns(t.f, wf, Array.from({ length: n }, () => ({ status: "completed" as const, credits })));
+  const check = () => {
+    const [p] = checkClient(t.f, "acme").plays;
+    expect([p!.play, p!.error]).toEqual(["acme/unmeasured", undefined]);
+    return { notes: p!.notes ?? [], spend: p!.items.filter((x) => x.kind === "spend").map((x) => x.title) };
+  };
+  return { play, ran, check };
+}
+const NO_FIGURE = "what it spends in a month can't be compared: there is no figure of what a month costs, and the plan doesn't say how many runs a month it counts on";
+
+test("spend: a play no run was measured for, with no figure in its plan, gets the note once it has run, and not before", () => {
+  const { play, ran, check } = unmeasured("Not known yet.");
+  expect(creditEstimate(t.f, play)).toBeNull();
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(300, 14);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: [] });
+});
+
+test("spend: with only Clay's estimate of a run, the note stands beside the warning about expensive runs too", () => {
+  const { play, ran, check } = unmeasured("Not known yet.", 14);
+  expect(creditEstimate(t.f, play)).toMatchObject({ source: "draft", total: 14 });
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(10, 14);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: [] });
+  ran(290, 100);
+  expect(check()).toEqual({ notes: [NO_FIGURE], spend: ["300 runs cost ~29140 credits, 6.9× the ~14/run estimate"] });
+});
+
+test("spend: a plan that says 0 credits a month is held against, and any spending is over it", () => {
+  const { ran, check } = unmeasured("Estimate: 14 credits/run; 0 credits/month", 14);
+  const since = `since ${publishedAt.slice(0, 10)}`;
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(1, 0);
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(299, 14);
+  expect(check()).toEqual({ notes: [], spend: [`~4186 credits ${since}, over the ~0/month estimate`] });
+  // Hidden by a person, it comes back when the spending has doubled, not on every new run.
+  acknowledge(t.f, listInbox(t.f).find((x) => x.kind === "spend")!, "known");
+  ran(10, 14);
+  check();
+  expect(kinds()).not.toContain("spend");
+  ran(300, 14);
+  check();
+  expect(kinds()).toContain("spend");
+});
+
+test("spend: a run that was said to cost 0 is held against too", () => {
+  const { ran, check } = unmeasured("Estimate: 0 credits/run; 0 credits/month");
+  ran(2, 0);
+  expect(check()).toEqual({ notes: [], spend: [] });
+  ran(2, 50);
+  expect(check()).toEqual({ notes: [], spend: ["4 runs cost ~100 credits, over the ~0/run estimate"] });
+});
+
+test("spend: Gate B knew no month, and a plan of 0 credits a month counts on 0 runs", () => {
+  const plan = join(playDir(t.f, ref), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^## Cost estimate[\s\S]*?(?=^## )/m, "## Cost estimate\n\nEstimate: 14 credits/run; 0 credits/month\n\n"));
+  expect(planVolume(t.f, ref)).toBe(0);
+  addRuns(t.f, wf, Array.from({ length: 5 }, () => ({ status: "completed" as const, credits: 14 })));
+  expect(checkClient(t.f, "acme").plays[0]!.notes).toBeUndefined();
+  expect(listInbox(t.f).find((x) => x.kind === "spend")!.title).toBe(`5 runs for ~70 credits since ${publishedAt.slice(0, 10)}, over the plan's 0 runs a month`);
 });
 
 test("spend: runs on estimate within the month's volume raise nothing", () => {
@@ -151,6 +255,32 @@ test("quiet: a weekly schedule that hasn't run for weeks", () => {
   addRuns(t.f, wf, [{ status: "completed" }]);
   checkClient(t.f, "acme", { now: new Date(Date.now() + 3 * 86_400_000) });
   expect(kinds()).toEqual([]);
+});
+
+test("quiet: a schedule counts from its start date, and nothing is said before it (ORCHID-793)", () => {
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const start = at(30).toISOString();
+  schedule(t.f, wf, "weekly", { startDate: start });
+  for (const days of [15, 29, 31, 43]) {
+    checkClient(t.f, "acme", { now: at(days) });
+    expect([days, kinds()]).toEqual([days, []]);
+  }
+  checkClient(t.f, "acme", { now: at(46) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: `no run since its schedule started on ${start.slice(0, 10)}; it runs weekly` });
+  // A date alone is a day in the schedule's own zone, which can come half a day after it does in UTC.
+  schedule(t.f, wf, "hourly", { startDate: at(30).toISOString().slice(0, 10), timezone: "Pacific/Honolulu" });
+  checkClient(t.f, "acme", { now: new Date(`${at(30).toISOString().slice(0, 10)}T09:00:00Z`) });
+  expect(kinds()).toEqual([]);
+  // One more than 30 days ahead is named, as it may be mistyped, and only until it is near.
+  schedule(t.f, wf, "weekly", { startDate: at(400).toISOString().slice(0, 10) });
+  checkClient(t.f, "acme", { now: at(0) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: expect.stringMatching(new RegExp(`^its schedule starts only on ${at(400).toISOString().slice(0, 10)}, in (400|401) days`)) });
+  checkClient(t.f, "acme", { now: at(371) });
+  expect(kinds()).toEqual([]);
+  // A run of its own counts from then on, as before.
+  schedule(t.f, wf, "weekly", { startDate: "2026-11-01" });
+  checkClient(t.f, "acme", { now: at(15) });
+  expect(listInbox(t.f)[0]!.title).toStartWith("no run since it was published on");
 });
 
 test("a read that fails leaves the play 'could not check', never clean", () => {

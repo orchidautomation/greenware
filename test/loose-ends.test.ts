@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { playScopedPrecedentChecks } from "../src/cli/doctor.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { isBareAcknowledgement, requireSubstance } from "../src/core/reasons.ts";
@@ -18,7 +18,7 @@ import { currentAnswers, isClientLevelKey, isPlayScopedEntry, readAnswers, recor
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -54,7 +54,7 @@ test("precedent: the key families a person would call client facts are client-le
 
 test("Gate B records the client-level verified key, not the play's seed audience", async () => {
   const ref = await toGateB();
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).toContain("crm.customer.flag");
   expect(keys).not.toContain("seeds.closed_won");
@@ -101,11 +101,11 @@ test("one helper decides what a bare acknowledgement is", () => {
 test("--accept-unverified refuses a bare acknowledgement and publishes with a reason", async () => {
   const ref = await toGateB();
   for (const bare of ["ok", "yes", "fine", "Looks good"]) {
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: bare, ackNoStandards: true })).toThrow(/--accept-unverified needs more than an acknowledgement/);
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: bare, ackNoStandards: true })).toThrow(/--accept-unverified needs more than an acknowledgement/);
   }
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/pass --accept-unverified/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/pass --accept-unverified/);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout labels exist for this client", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout labels exist for this client", ackNoStandards: true });
   expect(loadPlay(t.f, ref).stage).not.toBe("gate_b");
 });
 
@@ -136,7 +136,7 @@ test("--accept-failed refuses a bare acknowledgement", async () => {
   play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect(play.stage).toBe("gate_b");
   for (const bare of ["ok", "fine", "yes"]) {
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: bare, acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/--accept-failed needs more than an acknowledgement/);
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptFailed: bare, acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/--accept-failed needs more than an acknowledgement/);
   }
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
 });
@@ -163,6 +163,6 @@ test("the Herdr gates popup shows the refusal of a bare reason and leaves the pl
   } finally {
     console.log = log;
   }
-  expect(logged.join("\n")).toContain("--accept-unverified needs more than an acknowledgement");
+  expect(logged.join("\n")).toContain("Your reason needs more than an acknowledgement");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
 });

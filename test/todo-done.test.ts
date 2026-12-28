@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
+import { gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { withPlayLease } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -17,7 +17,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup, personTodos, recordPersonTodoDone, recordTodoDone, TODO_VALUE_MAX } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -217,7 +217,7 @@ test("a hand-edited approval record is named as one, at Gate A and at Gate B", a
   // And a play nobody touched still gets the old words for a changed plan.
   writeJson(a, approval);
   writeFileSync(join(playDir(t.f, ref), "plan.md"), `${readFileSync(join(playDir(t.f, ref), "plan.md"), "utf8")}\nedited\n`);
-  expect(gateApprovalProblem(t.f, ref, "A")).toBe("Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
+  expect(gateApprovalProblem(t.f, ref, "A")).toBe('Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again: gw reopen acme/todo-approval --gate A --comment "<what to re-check>"');
 });
 
 test("gw todo done on the command line: prints what it recorded and next: gw retry; refused inside a stage", async () => {
@@ -243,7 +243,7 @@ test("gw todo done on the command line: prints what it recorded and next: gw ret
   const json = run({}, "todo", "done", "acme/todo-cli", "crm.attio", "--value", "sig_def", "--json");
   expect(json.code).toBe(0);
   const parsed = JSON.parse(json.out);
-  expect(parsed).toMatchObject({ command: "todo done", ref: "acme/todo-cli", todo: { key: "crm.attio", value: "sig_def", previous: "sig_abc", by: "dana" }, next: { action: "retry", command: "gw retry acme/todo-cli" } });
+  expect(parsed).toMatchObject({ command: "todo done", ref: "acme/todo-cli", words: { value: "sig_def" }, todo: { key: "crm.attio", value: "sig_def", previous: "sig_abc", by: "dana" }, next: { action: "retry", command: "gw retry acme/todo-cli" } });
 
   const missing = run({}, "todo", "done", "acme/todo-cli");
   expect(missing.code).toBe(2);

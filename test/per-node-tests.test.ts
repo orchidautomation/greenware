@@ -66,7 +66,7 @@ test("re-testing a fixed node from a Verify run pays for that node's path, not t
   expect(metered(d.t.f, d.play).buildTestCredits).toBe(oneNode);
 });
 
-test("a downstream path isn't priced ahead: what it metered uses up Build's allowance, and the play's limit stops the next one", () => {
+test("what a downstream path metered uses up Build's allowance, and Verify runs one only while a run as costly still fits the play's limit", () => {
   const d = chain(6);
   const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
   d.settle(source);
@@ -79,21 +79,27 @@ test("a downstream path isn't priced ahead: what it metered uses up Build's allo
   expect([d.spent() - before, metered(d.t.f, d.play).buildTestCredits]).toEqual([path, path]);
   const after = clayx(["workflows", "nodes", "test", d.wf, d.nodes[5]!, "--source-run", source], d.build);
   expect([after.exitCode, errorOf(after).code]).toEqual([EXIT_BUDGET, "build_test_allowance"]);
-  // Verify is held to the play's limit on the same metered figure.
-  d.t.f.config.maxCreditsPerPlay = d.spent() + 1;
+  // Verify is held to the play's limit on the same metered figure: refused one credit short of it, and run at exactly it (ORCHID-799).
+  const spent = d.spent();
+  d.t.f.config.maxCreditsPerPlay = spent + path - 1;
+  const short = clayx(fromFirst, d.verify);
+  expect([short.exitCode, errorOf(short).code, d.spent()]).toEqual([EXIT_BUDGET, "budget_would_exceed", spent]);
+  d.t.f.config.maxCreditsPerPlay = spent + path;
   expect(clayx(fromFirst, d.verify).exitCode).toBe(0);
   expect(errorOf(clayx(fromFirst, d.verify)).code).toBe("budget_exhausted");
 });
 
 test("a downstream path that reaches outside Clay is refused, and nothing runs", () => {
   const d = chain();
-  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
+  // The row was typed, so it may run only while nothing in the draft sends (ORCHID-739).
   const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
   d.settle(source);
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
   const spent = d.spent();
   for (const o of [d.build, d.verify]) {
     const r = clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--source-run", source, "--from-here"], o);
-    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "test_writes_outside"]);
     expect(errorOf(r).message).toContain("Notify AE");
   }
   expect(d.spent()).toBe(spent);
@@ -134,7 +140,7 @@ test("a held source-run test is approved as a downstream test, even when Clay's 
   holdSourceRunTest(d, "aar_middle", d.nodes[1]!, source);
   const spent = d.spent();
   const r = clayx(["approvals", "approve", "aar_middle"], d.build);
-  expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+  expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "test_writes_outside"]);
   expect(errorOf(r).message).toContain("Notify AE");
   expect(d.spent()).toBe(spent);
 });
@@ -178,14 +184,14 @@ function liveGraph(graph: { edges: unknown[]; incoming?: Record<string, unknown[
 test("the downstream walk reads edges in either key spelling and from each node's own edge lists", () => {
   // summary.edges spelled the way Clay writes them (sourceNode/targetNode), not the read side's *NodeId.
   const written = liveGraph({ edges: [{ sourceNode: "nd_1", targetNode: "nd_2" }, { sourceNode: "nd_2", targetNode: "nd_3" }] });
-  expect([written.r.exitCode, errorOf(written.r).code, written.ran]).toEqual([EXIT_DENIED, "downstream_writes_outside", false]);
+  expect([written.r.exitCode, errorOf(written.r).code, written.ran]).toEqual([EXIT_DENIED, "test_writes_outside", false]);
   expect(errorOf(written.r).message).toContain("Notify AE");
   // summary.edges empty while the nodes' incomingEdges carry the wiring.
   const stored = liveGraph({ edges: [], incoming: { nd_2: [{ sourceNode: "nd_1" }], nd_3: [{ sourceNodeId: "nd_2" }] } });
-  expect([stored.r.exitCode, errorOf(stored.r).code, stored.ran]).toEqual([EXIT_DENIED, "downstream_writes_outside", false]);
+  expect([stored.r.exitCode, errorOf(stored.r).code, stored.ran]).toEqual([EXIT_DENIED, "test_writes_outside", false]);
 });
 
 test("an edge the downstream walk can't read refuses the call instead of shortening the path", () => {
   const unread = liveGraph({ edges: [{ from: "nd_1", to: "nd_3" }] });
-  expect([unread.r.exitCode, errorOf(unread.r).code, unread.ran]).toEqual([EXIT_BUDGET, "build_test_allowance", false]);
+  expect([unread.r.exitCode, errorOf(unread.r).code, unread.ran]).toEqual([EXIT_DENIED, "test_unverifiable", false]);
 });

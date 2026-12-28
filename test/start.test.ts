@@ -8,6 +8,7 @@ import { runStart } from "../src/cli/start.ts";
 import { addClient, clientDir, findFactoryRoot, type Factory, initFactory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
 import { acceptProposedStandards } from "../src/core/standards.ts";
+import { approveSheet, buildSheet } from "../src/core/client-sheet.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
 import { tempFactory, wsFacts } from "./helpers.ts";
@@ -124,6 +125,23 @@ test("gw start records completed live setup after checking the pinned Clay login
     if (previous === undefined) delete process.env.GW_CLAY_BIN;
     else process.env.GW_CLAY_BIN = previous;
   }
+});
+
+test("gw start: going on without showing the client's sheet, it says when nobody approved it (ORCHID-763)", async () => {
+  process.env.GW_CLAY = "twin";
+  const f = initFactory(tmp(), { runner: "scripted", clay: "twin" });
+  addClient(f, { id: "acme", name: "Acme", domain: "acme.com", clayWorkspaceId: "ws_demo" });
+  rememberFactory(f.root);
+  await fakeResearch(f, "acme");
+  acceptProposedStandards(f, "acme");
+  const run = async () => {
+    const log: string[] = [];
+    await runStart({ asker: answers(["", "", "", ""]), log: (l) => log.push(l), hasClaude: () => true, hasClay: () => true, hasHerdr: () => false, research: fakeResearch });
+    return log.join("\n");
+  };
+  expect(await run()).toContain("acme's sheet isn't approved yet: gw client sheet acme");
+  approveSheet(f, "acme", { expect: buildSheet(f, "acme").hash, by: "dana" });
+  expect(await run()).not.toContain("acme's sheet");
 });
 
 test("gw start: without the Clay CLI it offers to install it", async () => {
@@ -358,8 +376,11 @@ test("gw start: proposed standards that hold a password are not accepted, and it
     startPlay: () => {},
   });
   const said = log.join("\n");
-  expect([code, said]).toEqual([0, expect.stringContaining("The proposed customer.definition (clients/acme/standards.proposed.json) looks like it holds")]);
-  expect(said).toContain("next: gw client standards acme --accept");
+  expect([code, said.replace(/\s+/g, " ")]).toEqual([0, expect.stringContaining("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it")]);
+  expect(said.replace(/\s+/g, " ")).toContain("gw client standards acme --accept --not-a-secret");
   expect(said).not.toContain(secret);
-  expect(existsSync(join(home, "factory", "clients", "acme", "standards.json"))).toBe(false);
+  // The plain yes saved the one line that needed no proposal: who the client sells to isn't known yet.
+  const saved = JSON.parse(readFileSync(join(home, "factory", "clients", "acme", "standards.json"), "utf8")).standards as { key: string; rule: string }[];
+  expect(saved.map((x) => [x.key, x.rule.slice(0, 14)])).toEqual([["icp.company.default", "Not known yet:"]]);
+  expect(JSON.stringify(saved)).not.toContain(secret);
 });

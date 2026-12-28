@@ -1,18 +1,20 @@
 /** ORCHID-823: `gw idea --workbook` reads a Clay workbook's columns, and the plan accounts for every one of them. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseCommand, UsageError } from "../src/cli/args.ts";
 import type { Io } from "../src/cli/drive.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, loadFactory } from "../src/core/factory.ts";
 import { decideGate, GATE_ARTIFACTS, gateAArtifactProblem, gateArtifacts, gateFingerprint, isGateApproved } from "../src/core/gates.ts";
-import { listPlays, loadPlay, playDir } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { goesToGit } from "../src/core/kept-addresses.ts";
+import { listPlays, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { hideAddressesIn } from "../src/core/private-errors.ts";
+import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { Conversion, WorkbookSnapshot } from "../src/core/schemas.ts";
+import { Conversion, type StageId, WorkbookSnapshot } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { WORKBOOK_FILE, withoutSecrets } from "../src/core/workbook.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -190,18 +192,149 @@ test("withoutSecrets takes out what a person typed and keeps what the rebuild ne
   }
   expect(clean({ dataType: "text", formulaText: "{{f_1}}" }, "API key")).toEqual({ v: { dataType: "text", formulaText: "{{f_1}}" }, n: 0 });
   expect(clean({ password: 12345 }).v).toEqual({ password: "[removed: a value named as a secret]" });
+  expect(clean({ [TYPED[0]!]: "{{f_1}}" }, "API key").v).toEqual({ [`${mark("email 1")} 1`]: "{{f_1}}" });
   // What a column is called doesn't take its logic away.
   for (const name of ["Email signature", "Token usage", "Has API key"]) expect(clean({ formulaText: "{{f_1}} > 3" }, name)).toEqual({ v: { formulaText: "{{f_1}} > 3" }, n: 0 });
 });
 
-async function planned(columns: unknown) {
-  await imported();
+// ---- Email addresses in a column's logic ----
+
+const TYPED = ["prompt.person@acme.example", "formula.person@acme.example", "filter.person@acme.example", "key.person@acme.example"];
+/** A workbook on live Clay with these columns in its table t_a. */
+async function importedColumns(columns: unknown[]) {
+  live(`  "tables columns") echo '${JSON.stringify({ data: columns })}';;`);
+  return idea("acme", "--workbook", "wb_1", "--id", "wb", "--table", "t_a");
+}
+const mark = (what: string) => `[hidden-by-greenware: ${what}]`;
+/** An address typed in a prompt, a formula, a filter and a setting's own name. */
+const importedWithAddresses = () =>
+  importedColumns([
+    { type: "action", id: "f_1", name: "Write intro", settings: { prompt: `Sign as ${TYPED[0]}. Use {{f_2}}` } },
+    { type: "formula", id: "f_2", name: "Mine", settings: { formulaText: `{{f_owner}} == "${TYPED[1]}" && {{f_size}} >= 200` } },
+    { type: "source", id: "f_3", name: "Deals", sources: [{ filter: { field: "owner", operator: "is", values: [TYPED[2], "Closed Won", "acme.example"] }, byOwner: { [TYPED[3]!]: 3, [TYPED[0]!]: 5 } }] },
+  ]);
+/** Leads go to one address in the US and to another in the UK, and a second column names the first one again. */
+const routes = (us: string, uk: string) => [
+  { type: "formula", id: "f_1", name: "Route", settings: { formulaText: `{{f_country}} == "US" ? "${us}" : {{f_country}} == "UK" ? "${uk}" : ""` } },
+  { type: "action", id: "f_2", name: "Tell the rep", settings: { inputsBinding: [{ name: "to", formulaText: `"${us.toUpperCase()}"` }, { name: "phone", formulaText: '"+44 20 7946 0958"' }] } },
+];
+const [US, UK] = ["us.rep@acme.example", "uk.rep@acme.example"];
+/** The files git takes that hold one of the planted addresses. */
+const inGit = () =>
+  readdirSync(t.f.root, { recursive: true, withFileTypes: true })
+    .filter((x) => x.isFile())
+    .map((x) => relative(t.f.root, join(x.parentPath, x.name)))
+    .filter((x) => goesToGit(x) && TYPED.some((a) => readFileSync(join(t.f.root, x), "utf8").includes(a)));
+
+test("an email address in a prompt, a formula or a filter reaches no file that git takes, and the rest of the logic stays", async () => {
+  const { out } = await importedWithAddresses();
+  // The fake Clay is a script in the factory's folder, so it is the one file that has them.
+  expect(inGit()).toEqual(["fake-clay"]);
+  const [intro, mine, deals] = snapshot().tables[0]!.columns;
+  expect(intro!.settings).toEqual({ prompt: `Sign as ${mark("email 1")}. Use {{f_2}}` });
+  expect(mine!.settings).toEqual({ formulaText: `{{f_owner}} == "${mark("email 2")}" && {{f_size}} >= 200` });
+  expect(deals!.sources).toEqual([{ filter: { field: "owner", operator: "is", values: [mark("email 3"), "Closed Won", "acme.example"] }, byOwner: { [`${mark("email 4")} 1`]: 3, [`${mark("email 1")} 2`]: 5 } }]);
+  expect(snapshot().redacted.map((x) => x.column)).toEqual(["f_1", "f_2", "f_3"]);
+  expect(out).toContain('Hid email addresses or phone numbers before saving, each with its own number: "Table t_a › Write intro" (email 1), "Table t_a › Mine" (email 2), "Table t_a › Deals" (email 1, email 3, email 4)');
+  expect(out).not.toContain("Connect those tools");
+});
+
+test("two addresses in one column stay two, the same one has one number in every column, and an unchanged workbook is saved the same", async () => {
+  const saved = async (us: string, uk: string) => {
+    await importedColumns(routes(us, uk));
+    const { tables, redacted } = snapshot();
+    t.cleanup();
+    return { tables, redacted };
+  };
+  const two = await saved(US, UK);
+  const [route, tell] = two.tables[0]!.columns;
+  expect(route!.settings).toEqual({ formulaText: `{{f_country}} == "US" ? "${mark("email 1")}" : {{f_country}} == "UK" ? "${mark("email 2")}" : ""` });
+  expect(tell!.settings).toEqual({ inputsBinding: [{ name: "to", formulaText: `"${mark("email 1")}"` }, { name: "phone", formulaText: `"${mark("phone number 1")}"` }] });
+  expect(two.redacted).toEqual([{ table: "t_a", column: "f_1", what: ["email 1", "email 2"] }, { table: "t_a", column: "f_2", what: ["email 1", "phone number 1"] }]);
+  expect(await saved(US, UK)).toEqual(two);
+  const one = await saved(US, US);
+  expect(one.tables).not.toEqual(two.tables);
+  expect(one.redacted[0]!.what).toEqual(["email 1"]);
+});
+
+test("each address a column's logic uses is asked for once, and the play goes on with both answers", async () => {
+  await importedColumns([...routes(US, UK), { type: "basic", id: "f_3", name: "Country" }]);
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "clarify", []);
+  expect(prompt).toContain("Clarify asks the person once for each number a column's logic uses, one question for each, naming the number, its columns and where it is used in them");
+  expect(prompt).toContain("never treat two numbers as one");
+  // From here on the play runs on the twin: its stages are scripted.
+  writeFileSync(join(t.f.root, "factory.yaml"), readFileSync(join(t.f.root, "factory.yaml"), "utf8").replace("clay: live", "clay: twin"));
+  t.f = loadFactory(t.f.root);
+  const overlay = overlayOf({ columns: [{ table: "t_a", column: "f_1", outcome: "node", target: "Code: fit score" }, { table: "t_a", column: "f_2", outcome: "node", target: "Code: fit score" }, { table: "t_a", column: "f_3", outcome: "trigger", target: "closed-won" }] });
+  const asks = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "clarify", "questions.json"), "utf8"));
+  const ask = (id: string, n: number, where: string) => ({ id, question: `Which address is email ${n}? "Route" sends ${where} leads to it.`, why: "The formula needs it.", default: "Leave those leads out", source: "human", priority: "P0", status: "open" });
+  asks.questions.push(ask("Q6", 1, "US"), ask("Q7", 2, "UK"));
+  mkdirSync(join(overlay, "clarify"));
+  writeFileSync(join(overlay, "clarify", "questions.json"), JSON.stringify(asks));
+  const runner = new ScriptedRunner("lookalikes", { overlay });
+  const waiting = await advance(t.f, ref, { runner });
+  expect([waiting.stage, waiting.status]).toEqual(["clarify", "waiting_human"]);
+  answerQuestion(t.f, ref, "Q6", US!);
+  expect((await advance(t.f, ref, { runner })).status).toBe("waiting_human");
+  answerQuestion(t.f, ref, "Q7", UK!);
+  acceptAllDefaults(t.f, ref);
+  const play = await advance(t.f, ref, { runner });
+  expect([play.stage, play.status, play.attempts.at(-1)?.errors]).toEqual(["gate_a", "gate", []]);
+  const q = JSON.parse(readFileSync(join(playDir(t.f, ref), "questions.json"), "utf8"));
+  expect(q.questions.filter((x: { id: string }) => ["Q6", "Q7"].includes(x.id)).map((x: Record<string, unknown>) => [x.id, x.status, x.answer, x.answeredBy])).toEqual([["Q6", "answered", US, "human"], ["Q7", "answered", UK, "human"]]);
+  for (const id of ["Q6", "Q7"]) expect(readEvents(t.f, ref).filter((e) => e.type === "question.answered" && e.data?.id === id)).toHaveLength(1);
+  // Clarify asks once, then reads the answers.
+  expect(play.attempts.filter((a) => a.stage === "clarify").map((a) => a.outcome)).toEqual(["needs_clarification", "success"]);
+  // Gate A says which columns, with which numbers.
+  expect(gateReviewLines(t.f, play, "A").map((l) => l.text).join("\n")).toContain('"Table t_a › Route" (email 1, email 2), "Table t_a › Tell the rep" (email 1, phone number 1)');
+
+  // A plan that copied a numbered marker is no plan: neither Plan nor a yes takes it.
+  const file = join(playDir(t.f, ref), "plan.md");
+  writeFileSync(file, `${readFileSync(file, "utf8")}\nSend UK leads to ${mark("email 2")}\n`);
+  expect(validateStage("plan", playDir(t.f, ref), t.f.config, "acme/wb").join("\n")).toContain('plan.md holds "[hidden-by-greenware: …]"');
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow('plan.md holds "[hidden-by-greenware: …]"');
+});
+
+test("what agents report in a workbook play keeps each numbered marker whole, beside an address that is taken out", async () => {
+  await importedColumns(routes(US!, UK!));
+  const dir = playDir(t.f, ref);
+  const marks = [mark("email 1"), mark("email 2"), mark("phone number 1"), mark("phone number 12")];
+  // Each one alone, in a formula, escaped, and right beside what a failed row's error said.
+  const said = [
+    ...marks, ...marks.map((m) => `to == "${m}"`), marks.join(""), encodeURIComponent(marks[1]!), JSON.stringify({ to: marks[1] }),
+    ...marks.flatMap((m) => [`${m} LEAK`, `LEAK ${m}`, `${m}: LEAK`, `'LEAK' ${m}`, `phone ${m} LEAK`]),
+  ];
+  const files: Partial<Record<StageId, [json: string, md: string]>> = {
+    build: ["build.json", "build.md"], verify: ["verification.json", "verification.md"], audit: ["audit.json", "audit.md"], document: ["blocked.json", join("deliverables", "README.md")],
+  };
+  mkdirSync(join(dir, "deliverables"), { recursive: true });
+  const saved = readFileSync(join(dir, WORKBOOK_FILE), "utf8");
+  for (const leak of ["row.person@acme.example", "+44 20 7946 0999", "415-555-0199"]) {
+    const [given, kept] = [leak, "…"].map((x) => said.map((line) => line.replaceAll("LEAK", x)));
+    for (const [stage, [json, md]] of Object.entries(files) as [StageId, [string, string]][]) {
+      writeFileSync(join(dir, json), JSON.stringify({ notes: given }));
+      writeFileSync(join(dir, md), given!.join("\n"));
+      hideAddressesIn(t.f, ref, stage);
+      expect([stage, leak, JSON.parse(readFileSync(join(dir, json), "utf8")).notes]).toEqual([stage, leak, kept]);
+      expect([stage, leak, readFileSync(join(dir, md), "utf8").split("\n")]).toEqual([stage, leak, kept!]);
+    }
+  }
+  expect(readFileSync(join(dir, WORKBOOK_FILE), "utf8")).toBe(saved);
+});
+
+function overlayOf(conversion: unknown): string {
   const overlay = mkdtempSync(join(tmpdir(), "gw-overlay-"));
   dirs.push(overlay);
   cpSync(join(SCRIPTED_DIR, "lookalikes", "plan"), join(overlay, "plan"), { recursive: true });
   const script = join(overlay, "plan", "script.ts");
   writeFileSync(script, readFileSync(script, "utf8").replaceAll("../../../../src/", `${join(import.meta.dir, "..", "src")}/`).replaceAll('"../../cite-answers.ts"', JSON.stringify(join(SCRIPTED_DIR, "cite-answers.ts"))));
-  if (columns) writeFileSync(join(overlay, "plan", "conversion.json"), JSON.stringify({ columns }));
+  if (conversion) writeFileSync(join(overlay, "plan", "conversion.json"), JSON.stringify(conversion));
+  return overlay;
+}
+
+async function planned(columns: unknown) {
+  await imported();
+  const overlay = overlayOf(columns && { columns });
   const runner = new ScriptedRunner("lookalikes", { overlay });
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);

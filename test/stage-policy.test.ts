@@ -32,12 +32,13 @@ test("the stage policy names no agent harness and none of its tools", () => {
 const policy = (stage: string) =>
   stagePolicy({ factory: { root: "/f" } as Factory, play: { client: "acme", id: "p1" }, stage, attempt: 1, dir: "/f/plays/acme/p1" } as unknown as StageContext);
 
-test("only Verify may read holdouts, and only Clarify may write the questions", () => {
+test("only Verify may read holdouts, only Clarify may write the questions, and only Decompose how the idea was read", () => {
   const gold = "/f/plays/**/.greenware/context/client/gold/**";
   expect(STAGES.filter((s) => !policy(s).denyRead.includes("/f/plays/acme/p1/.greenware/context/client/gold/**"))).toEqual(["verify"]);
   const questions = "/f/plays/acme/p1/questions.json";
   expect(STAGES.filter((s) => !policy(s).denyRead.includes(gold))).toEqual(["verify"]);
   expect(STAGES.filter((s) => !policy(s).denyWrite.includes(questions))).toEqual(["clarify"]);
+  expect(STAGES.filter((s) => !policy(s).denyWrite.includes("/f/plays/acme/p1/breakdown.json"))).toEqual(["decompose"]);
   for (const stage of STAGES) {
     const p = policy(stage);
     // The factory's private files are closed both ways; the play's own snapshot stays readable.
@@ -46,6 +47,9 @@ test("only Verify may read holdouts, and only Clarify may write the questions", 
       expect(p.denyWrite).toContain(path);
     }
     expect(p.denyWrite).toContain("/f/plays/acme/p1/.greenware/context/**");
+    // Publish writes ops.md, and every stage may read it.
+    expect(p.denyWrite).toContain("/f/plays/acme/p1/ops.md");
+    expect(p.denyRead).not.toContain("/f/plays/acme/p1/ops.md");
     expect(p.denyRead).not.toContain("/f/plays/acme/p1/.greenware/context/**");
     // The two lists are the ordered rules, with nothing lost.
     expect(p.denyRead.length + p.denyWrite.length).toBe(p.rules.length);
@@ -142,7 +146,7 @@ test("the other signs match themselves: a stage starts, with the folder as it is
     expect([name, problems(root).headless, problems(root).herdr]).toEqual([name, null, null]);
     const play = join(root, "plays", "acme", "p1");
     const rules = stageDisallowedTools({ factory: { root } as Factory, play: { client: "acme", id: "p1" }, stage: "build", attempt: 1, dir: play } as unknown as StageContext);
-    for (const rule of [`Read(/${root}/clients/**)`, `Edit(/${root}/factory.yaml)`, `Edit(/${play}/state.json)`, `Edit(/${play}/**/tsconfig.json)`]) expect(rules).toContain(rule);
+    for (const rule of [`Read(/${root}/clients/**)`, `Edit(/${root}/factory.yaml)`, `Edit(/${play}/state.json)`, `Edit(/${play}/.greenware/errors.jsonl)`, `Edit(/${play}/**/tsconfig.json)`]) expect(rules).toContain(rule);
   }
 });
 

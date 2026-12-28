@@ -3,6 +3,7 @@ import type { Factory } from "../core/factory.ts";
 import type { InboxItem, InboxKind } from "../core/inbox.ts";
 import { waitedFor } from "../core/waits.ts";
 import { cyan, dim, red, truncate, wrapCommand, wrapHanging, yellow } from "./format.ts";
+import { commandForReader } from "./next-words.ts";
 
 /**
  * How the triage inbox reads, in `gw inbox` and the Herdr inbox popup alike: one item per line (kind, play, what),
@@ -10,7 +11,7 @@ import { cyan, dim, red, truncate, wrapCommand, wrapHanging, yellow } from "./fo
  * person, cyan for commands; the words stand alone without color.
  */
 
-const STOPPED: InboxKind[] = ["broken", "off", "stopped"];
+const STOPPED: InboxKind[] = ["opt-out", "broken", "off", "stopped"];
 export const kindTone = (k: InboxKind) => (STOPPED.includes(k) ? red : yellow);
 
 function ago(iso: string, now: Date): string {
@@ -35,8 +36,9 @@ export function inboxItemLines(items: InboxItem[], width: number, now = new Date
     if (x.ack) lines.push(dim(`  ${truncate(`${x.ack.by}: ${x.ack.reason}${x.ack.until ? ` · until ${x.ack.until.slice(0, 16).replace("T", " ")} UTC` : ""}`, width - 2)}`));
     if (x.next) {
       // Break before a --flag so it still pastes; a command with no flag to break at wraps on words instead.
-      const fitted = wrapCommand(x.next, width - 8, "        ");
-      const cmd = fitted.some((l) => l.length > width - 8) ? wrapHanging(x.next, width - 8, "        ") : fitted;
+      const next = commandForReader(x.next);
+      const fitted = wrapCommand(next, width - 8, "        ");
+      const cmd = fitted.some((l) => l.length > width - 8) ? wrapHanging(next, width - 8, "        ") : fitted;
       lines.push(`  ${dim("next:")} ${cyan(cmd[0]!)}`, ...cmd.slice(1).map((l) => cyan(l)));
     }
   }

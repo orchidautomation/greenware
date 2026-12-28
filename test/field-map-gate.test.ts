@@ -5,7 +5,7 @@ import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { checkFieldMap, fieldDuplicates, type FieldMap } from "../src/core/fields.ts";
-import { applyAutoApprove, decideGate, gateApprovalProblem, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, gateApprovalProblem, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -13,7 +13,8 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { consentAsks } from "../src/core/gate-asks.ts";
+import { cutShort, decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-286: Plan refuses a duplicate of a mapped field, and Gate A binds the map.
 let t: TempFactory;
@@ -93,7 +94,7 @@ test("a requested exception needs the person's --waive-field-map token at Gate A
   const ref = await gateA({ tier: "f_tier" });
   addField(ref, { name: "[GREENWARE] Account Tier" }, [{ field: "[GREENWARE] Account Tier", concept: "tier", reason: "AEs must not overwrite the CRM tier with a play's guess" }]);
   expect(planErrors(ref)).toBe("");
-  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain("asks for a field-map exception: [GREENWARE] Account Tier duplicates fields.tier");
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain('approving creates new fields that duplicate ones the client has: "[GREENWARE] Account Tier" (fields.tier: AEs must not overwrite');
 
   let token = "";
   try {
@@ -102,7 +103,7 @@ test("a requested exception needs the person's --waive-field-map token at Gate A
     token = /--waive-field-map ([a-f0-9]{64})/.exec((e as Error).message)?.[1] ?? (e as Error).message;
   }
   expect(token).toMatch(/^[a-f0-9]{64}$/);
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: "0".repeat(64) })).toThrow(/approve with --waive-field-map/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: "0".repeat(64) })).toThrow(new RegExp(`--waive-field-map ${token}`));
   process.env.GW_STAGE = "build";
   try {
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: token })).toThrow(/requires a person at the terminal/);
@@ -159,4 +160,14 @@ test("a client without a map hashes exactly as before: an empty fields.yaml adds
   expect(mapped).not.toBe(without);
   decide(t.f, "acme", { key: "fields.tier", value: "f_tier", by: "alex" });
   expect(gateHash(t.f, ref, "A")).toBe(mapped);
+});
+
+test("an approval with --waive-field-map that gw was killed in is finished with it", async () => {
+  const ref = await gateA({ tier: "f_tier" });
+  addField(ref, { name: "[GREENWARE] Account Tier" }, [{ field: "[GREENWARE] Account Tier", concept: "tier", reason: "AEs must not overwrite the CRM tier with a play's guess" }]);
+  const token = consentAsks(t.f, loadPlay(t.f, ref)).find((a) => a.kind === "field_map")!.flag!.value;
+  const { play, given, resumed } = await cutShort(t.f, ref, () => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: token }));
+  expect(given.fieldMapWaiver?.token).toBe(token);
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
 });

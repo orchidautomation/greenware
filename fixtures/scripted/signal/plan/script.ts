@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const sample = join(import.meta.dir, "../../lookalikes/plan");
-for (const file of ["plan.md", "prereqs.json", "workflow.mmd"]) {
+for (const file of ["plan.md", "prereqs.json", "workflow.mmd", "golive.md"]) {
   writeFileSync(file, readFileSync(join(sample, file), "utf8").replaceAll("audience_scheduled, weekly, segment", "audience_signal, News, watching").replaceAll("audience_scheduled", "audience_signal"));
 }
 const prereqs = JSON.parse(readFileSync("prereqs.json", "utf8"));

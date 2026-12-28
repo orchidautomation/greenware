@@ -34,7 +34,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 | **Message** | `tool` with `message` (subject, body, `{{ai:id}}` text) | AI text sees only its inputs. Use a Claygent when the copy needs research. |
 | **Rep task** | `tool` with `repTask` (`email` or `call`) | The run does not wait for it. A rerun creates a duplicate task. |
 | **Write to Audiences** | `upsert-audiences-record` (`CONTACT`/`ACCOUNT`) | Do not add it to Audiences *export* workflows. For segment-triggered enrichment, look records up by `id`. |
-| **Look up in Audiences** | `lookup-in-audiences` | No output schema, returns a list (`records[0]`), cannot create records. |
+| **Look up in Audiences** | `lookup-in-audiences` | No output schema, returns a list (`records[0]`), cannot create records. Returns 5 records unless `limit` says more (a fixed number, 50 at most). Never returns deals (01 §2.3a). |
 | **Enroll in sequence** | `enroll-lead-in-sequence` | `campaignId` must be **static**, so you need one node per sequence. Needs an Audiences `entityId`. **Sends real email.** |
 | **CRM / Slack / sequencer actions** | `clay_action` from the workspace catalog | Verify each with `gw clay workflows actions search "<capability>" --limit 10` before naming a provider. If no native action exists, fall back to a webhook out. |
 
@@ -872,7 +872,7 @@ Create these once per agency in the UI (house rule: the CLI cannot create Functi
 |---|---|---|---|---|
 | F01 | `resolve_company` | domain / company name / email / LinkedIn company URL → `domain`, `linkedin_company_id`, name, industry, headcount, HQ, `confidence` (Claygent fallback when the domain is missing, with a brand-in-domain check) | table fn | B01–B07, B09, B11–B13 |
 | F02 | `crm_account_match` | domain or LinkedIn company ID → `crm_account_id`, `owner_id`, `status` (customer / open opp / partner / closed-lost / none), `last_activity_at` | table fn | B01–B05, B07, B09, B11–B13, B15, B16 |
-| F03 | `suppression_check` | person + account keys → `suppress` (bool), `reason` (customer, open opp, DNC, unsubscribed, competitor or own employee, restricted country, in active sequence, cooldown) | workflow fn | B01–B05, B08, B10, B12, B13 |
+| F03 | `suppression_check` | person + account keys → `suppress` (bool), `reason` (customer, open opp or DNC on any record with the same website (`09-same-company.md`), unsubscribed on any record with the same email (`08-opt-outs.md`), competitor or own employee, restricted country, in active sequence, cooldown) | workflow fn | B01–B05, B08, B10, B12, B13 |
 | F04 | `icp_fit_score` | company record → `fit` 0–100, `tier`, `fit_reasons[]` (client rubric as code; optional borderline adjudication) | workflow fn | B01–B06, B09, B12, B16 |
 | F05 | `persona_classify` | title, headline, function, seniority → `persona`, `is_decision_maker`, `uncertain` (Classify-based) | workflow fn | B01, B05, B09, B11–B13 |
 | F06 | `engagement_score` | account ID (Audiences) → `engagement` 0–100 over a 90-day window, `signals_used[]`, `heat` (30-day stack count) | workflow fn | B03, B04, B06, B10 |

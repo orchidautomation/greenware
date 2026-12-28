@@ -1,8 +1,10 @@
+import type { ApprovalStep } from "./setup.ts";
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
+import { beforeWrite } from "./addresses.ts";
 import { printable } from "./printable.ts";
 
 /**
@@ -11,6 +13,16 @@ import { printable } from "./printable.ts";
  * import it from.
  */
 export class FactoryError extends Error {}
+
+/**
+ * An approval refused for want of one more thing from the person. The popup and the board ask `step` and approve again.
+ * It stands here because gates.ts and setup.ts both extend it, and import each other.
+ */
+export class StepNeeded extends FactoryError {
+  constructor(message: string, readonly step?: ApprovalStep) {
+    super(message);
+  }
+}
 
 /** A mistake in how gw was called or configured from the environment (unknown flag, bad value, mistyped override): exit 2. */
 export class UsageError extends FactoryError {
@@ -63,15 +75,51 @@ export function nowIso(): string {
 }
 
 // An agent may read these, so neither asks for anything to be moved: a person's steps are in the docs. git puts the file back over either one.
-const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. Restoring the file from git also deletes everything in that folder, so a person has to look in it first.`);
-const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. Restore the file from git.`);
+// git has every such file but a client's ledger (its folder's .gitignore), so git can't be the way back for that one.
+export const neverInGit = (path: string): boolean => /(^|\/)ledger\.jsonl$/.test(path);
+const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. ${neverInGit(path) ? "A" : "Restoring the file from git also deletes everything in that folder, so a"} person has to look in it first.`);
+const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. ${neverInGit(path) ? "A person has to put that file back." : "Restore the file from git."}`);
 
-/** A file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file it was. */
+/**
+ * An ordinary file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file
+ * it was. So is a pipe or a device, which opened as usual would keep gw waiting for whoever writes to it.
+ */
 export function readFile(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    return readFileSync(path, "utf8");
+    const is = fstatSync(fd);
+    if (is.isDirectory()) throw folderInstead(path);
+    if (!is.isFile()) throw new FactoryError(`${path} isn't an ordinary file, so it can't be read.`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** For a view: the file's text, or null when it is gone or can't be read. */
+export function readable(path: string): string | null {
+  try {
+    return readFile(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Moves whatever isn't an ordinary file out of the way of one that is about to be written there. Nothing is deleted; the new name, or null. */
+export function moveAside(path: string): string | null {
+  if (!lstatSync(path, { throwIfNoEntry: false }) || leadsTo(path)?.isFile()) return null;
+  const to = `${path}.aside-${Date.now()}`;
+  renameSync(path, to);
+  return to;
+}
+
+/** What a path leads to; undefined for a link whose file is gone, or that leads back to itself. */
+function leadsTo(path: string) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
   } catch (e) {
-    throw (e as NodeJS.ErrnoException).code === "EISDIR" ? folderInstead(path) : e;
+    if ((e as NodeJS.ErrnoException).code === "ELOOP") return undefined;
+    throw e;
   }
 }
 
@@ -79,22 +127,96 @@ export function readFile(path: string): string {
 export function requireReadable(path: string): void {
   const at = lstatSync(path, { throwIfNoEntry: false });
   if (!at) return;
-  const file = statSync(path, { throwIfNoEntry: false });
+  const file = leadsTo(path);
   if (!file) throw deadLink(path);
   if (file.isDirectory()) throw folderInstead(path);
   accessSync(path, constants.R_OK);
 }
 
-/** Write a file atomically (temp file + rename) so watchers never see a half-written file. */
-export function writeAtomic(path: string, content: string, mode?: number): void {
+let onlyIn: string | null = null;
+
+/** Runs `work` with every write through this module refused unless its file is really inside `folder`, whatever links lead to it. */
+export function writesOnlyIn<T>(folder: string, work: () => T): T {
+  const before = onlyIn;
+  onlyIn = realpathSync(folder);
+  try {
+    return work();
+  } finally {
+    onlyIn = before;
+  }
+}
+
+/** Where a path really is, as far as it exists. Null: a link on the way points to nothing, so writing would make a file nobody can place. */
+function placeOf(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    if (lstatSync(path, { throwIfNoEntry: false })) return null;
+    const folder = placeOf(dirname(path));
+    return folder === null ? null : join(folder, basename(path));
+  }
+}
+
+function requireInside(path: string): void {
+  if (onlyIn === null) return;
+  const at = placeOf(path);
+  if (at === null || !at.startsWith(onlyIn + sep)) throw new FactoryError(`Not saved: ${path} is outside the copy this was being worked out on. Nothing was written.`);
+}
+
+/** Move a file, link or folder as it is, without reading it. The folder it goes to is made when it isn't there. */
+export function moveAsIs(from: string, to: string): void {
+  requireInside(from);
+  requireInside(to);
+  mkdirSync(dirname(to), { recursive: true });
+  renameSync(from, to);
+}
+
+/** Remove a file. */
+export function removeFile(path: string): void {
+  requireInside(path);
+  rmSync(path);
+}
+
+/**
+ * Write a file atomically (temp file + rename) so watchers never see a half-written file. `durable`: it is on disk before
+ * this returns, so a power cut can't leave the file as it was before, or empty.
+ */
+export function writeAtomic(path: string, content: string, mode?: number, durable = false): void {
+  requireInside(path);
+  beforeWrite(path, content);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
-  renameSync(tmp, path);
+  try {
+    if (durable) flush(tmp);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+  if (durable) {
+    try {
+      flush(dirname(path));
+    } catch {
+      /* some file systems can't do it for a folder; the file itself is on disk */
+    }
+  }
 }
 
-export function writeJson(path: string, value: unknown): void {
-  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+function flush(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether `name` is the temp file a killed `writeAtomic` left while writing the file `of` in the same folder. */
+export const isTempOf = (name: string, of: string): boolean => name.startsWith(`${of}.`) && /^\d+\.\d{13}\.tmp$/.test(name.slice(of.length + 1));
+
+export function writeJson(path: string, value: unknown, durable = false): void {
+  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`, undefined, durable);
 }
 
 /**
@@ -132,7 +254,11 @@ export function writeYaml(path: string, value: unknown): void {
 }
 
 export function appendJsonl(path: string, value: unknown): void {
+  requireInside(path);
+  beforeWrite(path, JSON.stringify(value), true);
   mkdirSync(dirname(path), { recursive: true });
+  // Writing through a link whose file is gone would make a new, empty one, and what the old one held would read as nothing.
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) requireReadable(path);
   // A line cut short by a killed process must not swallow the next record: start a fresh line.
   const line = `${endsMidLine(path) ? "\n" : ""}${JSON.stringify(value)}\n`;
   try {

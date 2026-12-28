@@ -3,15 +3,17 @@ import { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { previewCuts } from "../src/core/cuts.ts";
+import { applyAutoApprove, isGateApproved, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { cutShort, decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -36,7 +38,7 @@ function atGate(uses: string[]) {
   const contract = join(dir, "contract.json");
   writeFileSync(contract, readFileSync(contract, "utf8").replace("acme/lookalikes-01", "acme/table-play"));
   const pre = join(dir, "prereqs.json");
-  writeFileSync(pre, JSON.stringify({ triggers: fixturePrereqs.triggers, existingTables: uses }));
+  writeFileSync(pre, JSON.stringify({ triggers: fixturePrereqs.triggers, existingTables: uses, risks: [] }));
   writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
   savePlay(t.f, { ...ref, stage: "gate_a", status: "gate" });
   const approve = (...allowTables: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", allowTables });
@@ -77,9 +79,11 @@ test("Gate A requires exactly the declared uses, not a normal approval, standing
   expect(applyAutoApprove(t.f, ref)).toBe(false);
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: ["source:t_unknown"] }));
+  reviewGate(t.f, ref, "A");
   expect(() => approve("source:t_unknown")).toThrow(/could not confirm existing table/);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: [source, destination] }));
+  reviewGate(t.f, ref, "A");
   const r = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "approve", "acme/table-play", "--gate", "A", "--allow-table", source, "--allow-table", destination, "--no-run"], {
     env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
   });
@@ -110,13 +114,13 @@ test("only the approved source and running Build/Verify may read; scoped consent
 test("an Audiences-enabled play exports only the approved destination node's flat columns; no automatic import", () => {
   const { ref, dir, approve, call } = atGate([destination]);
   t.f.config.clay = "live";
-  const csv = 'run_id,n_output,inputs\nr1,"{""company"":""Acme, Inc."",""count"":2}",private\n';
+  const csv = 'run_id,n_output,inputs\nr1,"{""company"":""Acme, Inc."",""count"":2,""note"":""=1+1""}",private\n';
   const raw = join(t.f.root, "test-export.csv");
   writeFileSync(raw, csv);
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
     "tables get") echo '{"id":"t_demo123","type":"regular","workspace":{"id":"ws_demo"}}';;
     "workflows nodes") echo '{"node":{"id":"n_output","name":"[GREENWARE] result t_demo123","nodeType":"code"}}';;
-    "workflows runs") cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
+    "workflows runs") if [ "$3" = list ]; then echo '{"data":[{"runId":"wfr_1","status":"completed","createdAt":"2026-12-08T09:00:00.000Z"},{"runId":"wfr_0","status":"completed","createdAt":"2026-11-08T09:00:00.000Z"}],"workspace":{"id":"ws_demo"}}'; exit 0; fi; cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
   `);
   approve(destination);
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
@@ -130,9 +134,17 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   expect(validateStage("build", dir, t.f.config)).toEqual([]);
   writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { workflowId: build.workflowId, snapshotId: "snap_1", takenAt: "now", estimatedCredits: null })));
   expect(() => exportResults(t.f, ref, { table: "t_wrong" })).toThrow(/not a Gate A-approved destination/);
+  // A table is the client's, so only live runs reach its file: none before the play is published.
+  expect(() => exportResults(t.f, ref, { table })).toThrow(/isn't published, so it has no live runs/);
+  expect(() => exportResults(t.f, ref, { table, testRuns: true })).toThrow(/live runs only/);
+  writeFileSync(join(dir, "published.json"), JSON.stringify({ workflowId: "wf_output", publishedAt: "2026-12-01T00:00:00.000Z" }));
+  // A run that may be a test stops a table's file too.
+  expect(() => exportResults(t.f, ref, { table })).toThrow(/has no record of the publish.*No CSV was written for the table/);
+  appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/table-play", stage: "publish", mode: "live", args: ["workflows", "publish", "wf_output"], class: "gated", exitCode: 0, denied: null })}\n`);
   const out = exportResults(t.f, ref, { table });
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).toMatch(/export start wf_output --node n_output --run-id wfr_1 --wait/);
   expect(out.path).toBe(join(dir, "deliverables", `${table}.csv`));
-  expect(readFileSync(out.path, "utf8")).toBe('"company","count"\r\n"Acme, Inc.","2"\r\n');
+  expect(readFileSync(out.path, "utf8")).toBe('"company","count","note"\r\n"Acme, Inc.","2","=1+1"\r\n'); // for Clay to import, so nothing is added to a value
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((s) => s.startsWith("tables"))).toEqual([`tables get ${table}`]);
   appendFileSync(join(dir, "prereqs.json"), " ");
   expect(() => exportResults(t.f, ref, { table })).toThrow(/not a Gate A-approved destination/);
@@ -154,4 +166,13 @@ test("Gate A's next.command never pre-fills --allow-table; the reason names each
   });
   expect(r.exitCode).not.toBe(0);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("an approval with --allow-table that gw was killed in is finished with it", async () => {
+  const { ref, approve } = atGate([source, destination]);
+  previewCuts(t.f, ref); // as when the play reaches the gate
+  const { play, given, resumed } = await cutShort(t.f, ref, () => approve(source, destination));
+  expect([...(given.tableConsent?.uses ?? [])].sort()).toEqual([source, destination].sort());
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
 });

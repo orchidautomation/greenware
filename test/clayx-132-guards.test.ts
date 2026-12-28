@@ -8,11 +8,10 @@ import { allPages, argParts, BOOLEAN_FLAGS, clayx, type ClayCallOptions, EXIT_DE
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -147,7 +146,7 @@ describe("--output cannot overwrite what the engine or the stage's tools own", (
     const dir = setup();
     const refused = [
       "state.json", "./build/../state.json", "STATE.JSON", "\u017Ftate.json", "bun\uFB01g.toml", "events.jsonl", "snapshot.json", "published.json", "function-contracts.json",
-      "approvals/gate-a.json", "feedback/x.md", ".clay-recheck.json", "search-size.json", "segment-count.json", "segment-saved.json", "setup.json ",
+      "approvals/gate-a.json", "feedback/x.md", ".clay-recheck.json", "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json", "setup.json ",
       "bunfig.toml", ".env", ".env.local", "package.json", "build/package.json", "node_modules/x/index.js", "build/node_modules/x.js",
       ".greenware/context/client.json", ".greenware/anything", ".claude/settings.json", "CLAUDE.md", "questions.json", "questions-round-2.json", "source-workbook.json",
       "build/link.json", "build/dangling.json", "build/ok-dir/gate-a.json", join(dir, "state.json"),
@@ -204,6 +203,8 @@ describe("function plays", () => {
     const ref = await approved();
     const other = createPlay(t.f, "acme", "another workflow", { id: "other" });
     const theirs = (call(other, "build", "workflows", "create", "--name", "Theirs").json as { id: string }).id;
+    writeFileSync(join(playDir(t.f, ref), "rows.csv"), "domain\na.example\n");
+    writeFileSync(join(playDir(t.f, ref), "node.py"), "def handler(context):\n    return {}\n");
     const got = await asAgent(ref, () => {
       const wf = (call(ref, "build", "workflows", "create", "--name", "Fn").json as { id: string }).id;
       const trg = (call(ref, "build", "workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}').json as { resourceId: string }).resourceId;

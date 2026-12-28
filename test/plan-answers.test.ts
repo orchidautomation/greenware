@@ -2,13 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -61,9 +60,8 @@ describe("a person's Clarify answers bind Plan (ORCHID-297)", () => {
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
     const text = gateA(ref);
-    expect(text).toContain("Your answers, and how spec.md and plan.md say they apply them:");
-    expect(text).toContain(`  Q1 you: ${ANSWER}`);
-    expect(text).toContain(`     plan.md: Q1, the person's answer, applied as given: ${ANSWER}`);
+    expect(text).toContain(`  Check what became of your answer to Q1: ${ANSWER}`);
+    expect(text).toContain(`    plan.md: Q1, the person's answer, applied as given: ${ANSWER}`);
     expect(text).not.toContain("plan.md: doesn't cite it");
   }, 120_000);
 
@@ -105,7 +103,7 @@ describe("a person's Clarify answers bind Plan (ORCHID-297)", () => {
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
     expect(play.statusMessage).toContain("the planner needs a ruling (needs-ruling.md)");
     const text = gateA(ref);
-    expect(text).toContain(`  Q1 you: ${ANSWER}`);
+    expect(text).toContain(`  Check what became of your answer to Q1: ${ANSWER}`);
     expect(text).toMatch(/plan\.md deviates: Q1: you said US \+ UK, 100-500 employees; the plan seeds from US \+ Canada.*your ruling decides/);
     // The existing ruling rule: approving without the person's words is refused.
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" })).toThrow();

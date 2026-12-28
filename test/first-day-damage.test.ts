@@ -11,14 +11,14 @@ import { statusItem } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { damagedPlays, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { readRep, saveReps } from "../src/core/reps.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -86,6 +86,9 @@ describe("a state.json that can't be read", () => {
     expect(item).toMatchObject({ play: "acme/bad", damaged: true });
     acknowledge(t.f, item!, "I know about this one");
     expect(listInbox(t.f)).toHaveLength(1);
+    // With the play unreadable, a rep's address in the reason is still asked about.
+    saveReps(t.f, "acme", [readRep("005SIM000000001AAA", "Riley Novak, riley@acme.example, active")], "dana");
+    expect(() => acknowledge(t.f, item!, "Riley (riley@acme.example) looks at it")).toThrow("email address");
     expect(renderStatus(t.f, [], { width: 160, links: false, damaged: damagedPlays(t.f) })).toContain("acme/bad");
   });
 });
@@ -324,4 +327,53 @@ test("gw idea --id with a damaged play's name: refused with its folder, and noth
   expect(readFileSync(join(dir, "idea.md"), "utf8")).toContain("the first idea");
   expect(createPlay(t.f, "acme", "the first idea", { id: "lost" }).status).toBe("ready");
   expect(createPlay(t.f, "acme", "a free name", { id: "free" }).id).toBe("free");
+});
+
+test("gw idea stopped after its first write: the same words finish that play, and other words get their own (ORCHID-757)", () => {
+  t = tempFactory();
+  for (const id of [undefined, "named"]) {
+    const words = `score our TAM by fit ${id ?? ""}`.trim();
+    const cut = createPlay(t.f, "acme", words, { id });
+    rmSync(state(cut));
+    rmSync(join(playDir(t.f, cut), "events.jsonl"));
+    // Never in git, so "restore it" alone would lead nowhere.
+    expect(doctor().find((c) => c.name === `play acme/${cut.id}`)!.fix).toContain("give gw idea the words in");
+    expect(said(() => loadPlay(t.f, cut))).toContain("only its idea was saved. If git has no state.json for it, give gw idea the same words again");
+    expect(createPlay(t.f, "acme", `${words}!`).id).not.toBe(cut.id);
+    const again = gw("idea", "acme", words, "--no-run");
+    expect([again.code, again.out]).toEqual([0, expect.stringContaining(`Created acme/${cut.id}`)]);
+    expect(loadPlay(t.f, cut)).toMatchObject({ idea: words, status: "ready" });
+    // Finished now, so the same words once more are a play of their own.
+    expect(createPlay(t.f, "acme", words).id).not.toBe(cut.id);
+    expect(damagedPlays(t.f)).toEqual([]);
+  }
+  // Stopped while it wrote state.json: gw's own temp files don't count as part of the play. Any other name does.
+  const mid = createPlay(t.f, "acme", "find new logos", { id: "mid" });
+  for (const file of ["state.json", "events.jsonl"]) rmSync(join(playDir(t.f, mid), file));
+  const notes = join(playDir(t.f, mid), "notes.4242.1766851200000.tmp");
+  for (const name of ["state.json.4242.1766851200000.tmp", "idea.md.4242.1766851200000.tmp"]) writeFileSync(join(playDir(t.f, mid), name), "{");
+  for (const name of [notes, join(playDir(t.f, mid), "state.json.tmp"), join(playDir(t.f, mid), "state.json.mine.tmp")]) {
+    writeFileSync(name, "mine");
+    expect(said(() => createPlay(t.f, "acme", "find new logos", { id: "mid" }))).toContain("already holds a play");
+    rmSync(name);
+  }
+  expect(said(() => loadPlay(t.f, mid))).toContain("only its idea was saved");
+  expect(createPlay(t.f, "acme", "find new logos").id).toBe("mid");
+  expect(loadPlay(t.f, mid)).toMatchObject({ idea: "find new logos", status: "ready" });
+  expect(damagedPlays(t.f)).toEqual([]);
+  // Anything besides the idea in the folder may be somebody's work: it is left as it is.
+  const kept = createPlay(t.f, "acme", "a play with a history", { id: "kept" });
+  rmSync(state(kept));
+  expect(createPlay(t.f, "acme", "a play with a history").id).not.toBe("kept");
+  expect(damagedPlays(t.f)).toMatchObject([{ ref: "acme/kept" }]);
+});
+
+test("a setup.json that isn't JSON: gw doctor says how to put it back, and that a person looks in Clay first when there is no copy", async () => {
+  const ref = await twoClients();
+  writeFileSync(join(playDir(t.f, ref), "setup.json"), "{ not json");
+  const found = doctor().filter((c) => c.detail.includes("setup.json"));
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ name: "play acme/gated", ok: false });
+  expect(found[0]!.detail).toContain("gw can't know any more which signals acme/gated already has in Clay");
+  expect(found[0]!.fix).toMatch(/^restore plays\/acme\/gated\/setup\.json from git, then run gw doctor again\. Without a copy, a person first looks in Clay/);
 });

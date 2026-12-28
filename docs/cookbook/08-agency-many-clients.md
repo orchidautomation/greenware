@@ -22,7 +22,7 @@ An agency's risk isn't a bad workflow. It's a good workflow built in the wrong c
       functions.md             # which of Kestrel's Clay functions to reuse
       workspace.json           # audiences, record counts, field ids
       resources.json           # everything Greenware created in Kestrel's workspace
-      gold/  suppression/      # holdouts and do-not-reach lists (gitignored)
+      gold/  suppression/  reps/   # holdouts, do-not-reach lists and sales reps (gitignored)
     orbitly/
       …
   plays/
@@ -35,11 +35,11 @@ What's shared: the tool itself (stage prompts, the 16 shipped blueprints, the pr
 ## Onboarding a client
 
 ```bash
-gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
+gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example
 gw client login kestrel           # opens Clay sign-in in this client's own login, then pins its workspace
 gw client research kestrel        # reads the workspace (read-only) and researches the company
 gw client status kestrel          # what's left
-gw client standards kestrel --accept   # after you've read the proposed standards
+gw client sheet kestrel           # one page to read; it ends with the command that approves it
 ```
 
 Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `CLAY_CONFIG_HOME`). You don't need `--clay-config-home` unless you keep logins elsewhere. The default folder is gitignored, and a path outside the factory is outside its git repo anyway.
@@ -49,7 +49,7 @@ Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `C
 **Unpinned clients can't start plays.** A play would stop at Build, so `gw idea` refuses up front:
 
 ```text
-$ gw idea kestrel "route inbound demo requests to the right AE" --id inbound-01 --no-run
+$ gw idea kestrel 'route inbound demo requests to the right AE' --id inbound-01 --no-run
 gw: Client kestrel has no Clay workspace pinned, so a play would stop at Build. Run gw client login kestrel (checklist: gw client status kestrel)
 ```
 
@@ -64,11 +64,19 @@ The same setup with two made-up clients, no Clay account and no cost. `--runner 
 ```bash
 gw init ~/agency-practice --runner scripted --clay twin
 cd ~/agency-practice
-gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
+gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example
 gw client login kestrel                 # simulated: pins a workspace without a sign-in
 gw client research kestrel
+```
+
+That ends with kestrel's page. In a terminal it stops at each screenful: press Enter until you are back at the prompt. Then paste the rest. Its second line says who Kestrel sells to: gw couldn't read that in the simulated workspace, so it asks instead of taking research's guess.
+
+<!-- walkthrough: two-clients-rest -->
+
+```bash
 gw client standards kestrel --accept
-gw client add orbitly --name "Orbitly" --domain orbitly.example
+gw client standard kestrel icp.company.default --rule 'HR teams at companies with 200-2,000 employees'
+gw client add orbitly --name 'Orbitly' --domain orbitly.example
 gw client login orbitly
 gw client list
 ```
@@ -109,9 +117,9 @@ In Herdr every client is its own workspace, `gw:<client>`, whose first tab, `boa
 Record these as decisions so no play has to ask:
 
 ```bash
-gw client decide kestrel alerts.slack.connection "<connection id>, Kestrel's own Slack tenant (checked)"
-gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
-gw client decide kestrel budget.credits "2,000 credits per month across factory plays"
+gw client decide kestrel alerts.slack.connection '<connection id>, Kestrel'\''s own Slack tenant (checked)'
+gw client decide kestrel outreach.sequencer 'none: AE rep tasks only'
+gw client decide kestrel budget.credits '2,000 credits per month across factory plays'
 ```
 
 Check the Slack tenant before you record it: a connection in the client's workspace can sit on the agency's Slack, not the client's. `gw clay --client kestrel app-accounts list --filter type=slack` shows what's connected.
@@ -138,7 +146,7 @@ A starting `factory.yaml` for an agency is in `~/.greenware/app/examples/factory
 
 ## Git for an agency factory
 
-Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, the engine's signing secret and per-stage context copies. Commit the rest: your blueprints, client context, standards, decisions and every play's artifacts and approvals. Together they're your audit trail when a client asks "what did we approve, and why?". [Your factory in git](/guides/factory-in-git) lists exactly what to commit and how a teammate joins.
+Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, data files and test rows, the engine's signing secret and per-stage context copies. Commit the rest: your blueprints, client context, standards, decisions and every play's artifacts and approvals. Together they're your audit trail when a client asks "what did we approve, and why?". [Your factory in git](/guides/factory-in-git) lists exactly what to commit and how a teammate joins.
 
 ## Your best plays, shared across clients
 

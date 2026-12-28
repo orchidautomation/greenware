@@ -1,15 +1,14 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gateCreditWarning, noteCreditFindings, readAudit } from "../src/core/checks.ts";
+import { gateCreditWarning, noteCreditFindings, readAudit, withoutCreditWarning } from "../src/core/checks.ts";
 import { costCap, measuredLine, planVolume } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -94,9 +93,12 @@ test("a cost cap a person set is compared with the measured cost at Gate B: over
   });
   const { ref, play } = await toGateB(runner);
   expect(play).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 0 });
-  expect(gateCreditWarning(t.f, ref, "B")).toMatch(/^Warning: over a cost cap\. A9: measured [\d.]+ credits a run \(from \d+ runs\), above the 1 a person set\. It doesn't stop the play/);
-  expect(play.statusMessage).toContain("over a cost cap");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout in this fixture", ackNoStandards: true });
+  expect(gateCreditWarning(t.f, ref, "B")).toMatch(/^Warning: Over a cost limit a person set: A9: .* credits a run, above the 1 a person set\. It doesn't stop the play/);
+  expect(play.statusMessage).toContain("Over a cost limit a person set: A9");
+  // The review has it already, so its own details leave it out, and nothing else with it.
+  expect(withoutCreditWarning(play.statusMessage!)).not.toContain("cost limit");
+  expect(withoutCreditWarning(`Gate B · Warning: no gold · ${gateCreditWarning(t.f, ref, "B")} · more`)).toBe("Gate B · Warning: no gold ·  · more");
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout in this fixture", ackNoStandards: true });
   expect((await advance(t.f, ref, { runner })).status).toBe("done");
 });
 

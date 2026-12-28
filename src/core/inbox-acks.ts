@@ -12,6 +12,8 @@ import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { nowIso, readFile, writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
+import { addressRule, refuseAddresses, refuseClientAddresses } from "./kept-addresses.ts";
+import { loadPlay, parseRef } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { confirmSaved, parseClientJson, withClientLock } from "./standards.ts";
 
@@ -63,9 +65,18 @@ export function parseDuration(text: string): number {
 }
 
 /** Acknowledge (or, with `untilMs`, snooze) an item as it stands now. */
-export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; by?: string; now?: Date; vouched?: Vouched } = {}): Ack {
+export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; /** `untilMs` as it was typed, for the same command again. */ for?: string; by?: string; now?: Date; vouched?: Vouched } = {}): Ack {
   if (!reason.trim()) throw new FactoryError("A reason is required: say why this item doesn't need anyone (--reason \"…\")");
   refuseSecrets(reason, "--reason", opts.vouched); // committed with the client's files
+  if (item.play) {
+    const o = { nothing: `${item.play} wasn't hidden`, again: `gw inbox ${opts.untilMs ? "snooze" : "ack"} ${item.key} --reason "<the same words>"${opts.untilMs && opts.for ? ` --for ${opts.for.trim()}` : ""}`, vouched: opts.vouched };
+    // A damaged play may not be read: then what holds for the client's own settings holds for the reason.
+    if (item.damaged) refuseClientAddresses(f, item.client, [reason], o);
+    else {
+      const play = loadPlay(f, parseRef(item.play));
+      refuseAddresses(f, play, addressRule(f, play), [reason], o);
+    }
+  }
   const now = opts.now ?? new Date();
   const ack: Ack = {
     facts: itemFacts(item),

@@ -5,24 +5,27 @@
  */
 import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
+import { approvalCutShort, cutShortSays, offerSheetOnce } from "../core/client-sheet.ts";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, lostClients, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
+import { hear } from "../core/addresses.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
+import { refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import type { WorkbookSnapshot } from "../core/schemas.ts";
-import { columnCount } from "../core/workbook.ts";
+import { columnCount, takenOut } from "../core/workbook.ts";
 import { readWorkbook } from "../core/workbook-import.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
-import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, refuseSplitSecret, shownBack } from "../core/secrets.ts";
+import { findSecrets, ideaCommandLine, NOT_A_SECRET, refuseSecrets, refuseSplitSecret, shownBack, whatAndWhere } from "../core/secrets.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import { carryOn, type Io } from "./drive.ts";
 import { dim, green, termWidth, truncate, yellow } from "./format.ts";
-import { gwCommand, ideaCommandLine } from "./shell.ts";
+import { gwCommand } from "./shell.ts";
 import { ttyAsker } from "./tty.ts";
 import { playLine } from "./views.ts";
 
@@ -108,6 +111,11 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   }
   refuseSecrets(idea, "This idea", { notASecret, goOn });
 
+  // An address may be a rep's, and the idea is kept whole, in git with the play.
+  hear(idea);
+  const { askingOfAddresses } = await import("./person.ts");
+  if (!(await askingOfAddresses((address) => (refuseIdeaAddresses(f, client, idea, { notASecret, address }), true)))) return 1;
+
   const twin = sameIdea(f, client, idea);
   const t0 = nowIso();
   // Nobody was there to say which client it is for, so it waits: the words are safe, and nothing runs for the wrong one.
@@ -121,8 +129,11 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   const settle = others.length && !asked ? heldPlay(f, play) : null;
   if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
+  notes.push(...cutShortNotes(f, client));
   const notOnboarded = readinessWarning(f, client);
   const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...(workbook ? workbookLines(workbook) : []), ...(workbook && !typed && piped ? [dim("  Nothing was read from stdin. To say what should change, put a - after the workbook's id")] : []), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  // A client set up before the sheet existed hears about it once, and the play goes on either way.
+  if (!io.json && !notOnboarded && offerSheetOnce(f, client)) lines.push(dim(`New: one page of everything Greenware knows about ${client}, to approve once: gw client sheet ${client}`));
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
   const extra = { idea, ...(workbook ? { workbook: { id: workbook.workbook.id, name: workbook.workbook.name, tables: workbook.tables.length, columns: columnCount(workbook), skipped: workbook.skipped, redacted: workbook.redacted } } : {}), ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
@@ -133,6 +144,12 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   return code;
 }
 
+/** What a play starting now should know of an approval that was killed partway: half of it may be what the play goes by. */
+function cutShortNotes(f: Factory, client: string): string[] {
+  const cut = approvalCutShort(f, client);
+  return cut ? [`${cutShortSays(cut)} To see what holds and approve it: gw client sheet ${client}`] : [];
+}
+
 /** What was read of a workbook, so a person can see at once that a table is missing. */
 function workbookLines(w: WorkbookSnapshot): string[] {
   const n = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
@@ -140,7 +157,7 @@ function workbookLines(w: WorkbookSnapshot): string[] {
     dim(`  workbook: ${printable(w.workbook.name)} (${w.workbook.id}): ${n(w.tables.length, "table")}, ${n(columnCount(w), "column")}`),
     ...w.tables.map((t) => dim(`    ${printable(t.name)} (${t.id}): ${n(t.columns.length, "column")}`)),
     ...w.skipped.map((t) => yellow(`! Not read: ${printable(t.name)} (${t.id}), ${t.why}`)),
-    ...(w.redacted.length ? [yellow(`! Took passwords, keys or webhook addresses out of ${n(w.redacted.length, "column")} before saving. Connect those tools in Clay`)] : []),
+    ...takenOut(w).map((x) => yellow(`! ${x[0]!.toUpperCase()}${x.slice(1)}`)),
     dim("  A table missing here is one this Clay login can't see."),
   ];
 }
@@ -159,9 +176,11 @@ async function moveCommand(f: Factory, p: Parsed, io: Io, from: PlayRef, opts: {
   }
   const t0 = nowIso();
   const play = moveHeld(f, from, client, { id: opts.id });
+  const notes = cutShortNotes(f, client);
   const notOnboarded = readinessWarning(f, client);
-  const lines = [`${green("✓")} Created ${refString(play)} from ${refString(from)}, which is stopped`, ...savedIdea(f, play, play.idea), ...notOnboardedLines(f, client, notOnboarded)];
-  const extra = { idea: play.idea, movedFrom: refString(from), ...(notOnboarded ? { warnings: [notOnboarded] } : {}) };
+  const lines = [`${green("✓")} Created ${refString(play)} from ${refString(from)}, which is stopped`, ...savedIdea(f, play, play.idea), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
+  const extra = { idea: play.idea, movedFrom: refString(from), ...(warnings.length ? { warnings } : {}) };
   return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
 }
 

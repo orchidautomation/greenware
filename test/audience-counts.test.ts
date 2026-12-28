@@ -6,11 +6,11 @@ import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadCutCounts } from "../src/core/cuts.ts";
-import { decideGate, isGateApproved, pendingRulings } from "../src/core/gates.ts";
+import { isGateApproved, pendingRulings } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideRead as decideGate, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | undefined;
 afterEach(() => {
@@ -80,12 +80,12 @@ esac
 
 test("a source cut that matches no records needs the person's ruling before anything is written (13 #10)", async () => {
   const ref = await toGateA({ gold: true });
-  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [] }));
+  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [], risks: [] }));
   dropOutputAudience(ref);
   const clay = fakeClay({ cut: 0, existing: 40 });
   const restore = clay.env();
   try {
-    expect(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" })).toThrow(/audience cut with no records \(source \[GREENWARE\] Deal cut: 0 records \(plan expected ~40\)\)/);
+    expect(() => readBy(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" }))).toThrow(/audience cut with no records \(source \[GREENWARE\] Deal cut: 0 records \(plan expected ~40\)\)/);
     expect(readFileSync(clay.log, "utf8")).not.toMatch(/audiences (?:fields )?create/);
     expect(pendingRulings(t!.f, ref).emptyCuts?.map((c) => c.name)).toEqual(["[GREENWARE] Deal cut"]);
     decideGate(t!.f, ref, { gate: "A", decision: "approved", comment: "[GREENWARE] Deal cut: run on the empty cut, the CRM sync lands tonight" });
@@ -100,7 +100,7 @@ test("a source cut that matches no records needs the person's ruling before anyt
 
 test("a source cut with records needs no ruling, and an existing audience Clay can't find stops the approval (13 #10, #20)", async () => {
   const ref = await toGateA({ gold: true });
-  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [] }));
+  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [], risks: [] }));
   dropOutputAudience(ref);
   const missing = fakeClay({ cut: 1, existing: 40 }, "echo '{\"error\":{\"code\":\"not_found\",\"message\":\"No audience\"}}' >&2; exit 6");
   const restore = missing.env();
@@ -113,6 +113,8 @@ test("a source cut with records needs no ruling, and an existing audience Clay c
   const found = fakeClay({ cut: 1, existing: 40 });
   const again = found.env();
   try {
+    // Its own count is far from the review they read, so it is shown first.
+    expect(() => readBy(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" }))).toThrow(/3 records → 40 records/);
     decideGate(t!.f, ref, { gate: "A", decision: "approved" });
   } finally {
     again();

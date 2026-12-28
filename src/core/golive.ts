@@ -1,18 +1,20 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { readable, readFile } from "./fsutil.ts";
 import { actionReach, isUseAi } from "../clay/action-reach.ts";
 import type { ClayCallResult } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
 import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
+import { hideClay, holdsMarker } from "./private-data.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 
 /**
  * Go-live edits: what must change between the tested draft and the published workflow (a run mode set to
- * production, a schedule's end date). Plan writes them in golive.md, Gate A approves them, the tested draft
+ * live, a schedule's end date). Plan writes them in golive.md, Gate A approves them, the tested draft
  * never holds them, Gate B shows exactly what will go live, and Publish (the engine, after Gate B) applies them,
  * reads each one back and checks that nothing else changed before it publishes.
  *
@@ -94,6 +96,7 @@ export function parseGoLive(text: string): GoLivePlan {
   lines.forEach((raw, i) => {
     if (!ARROW.test(raw)) return;
     const at = `golive.md line ${i + 1}`;
+    if (holdsMarker(raw)) return void errors.push(`${at} holds a placeholder Greenware put where Clay has a credential, and going live would write it over the working value; edit a setting that holds no credential, or leave this one for a person to change in Clay`);
     const node = NODE_LINE.exec(raw);
     const trigger = node ? null : TRIGGER_LINE.exec(raw);
     const m = node ?? trigger;
@@ -110,7 +113,7 @@ export function parseGoLive(text: string): GoLivePlan {
     if (!parts) return void errors.push(`${at}: ${shape}`);
     const from = json(parts[0]);
     const to = json(parts[1]);
-    if (!from.ok || !to.ok) return void errors.push(`${at}: from and to must be JSON values (strings in double quotes, e.g. "test" → "production"); got ${JSON.stringify(parts[0])} → ${JSON.stringify(parts[1])}`);
+    if (!from.ok || !to.ok) return void errors.push(`${at}: from and to must be JSON values (strings in double quotes, e.g. "test" → "live"); got ${JSON.stringify(parts[0])} → ${JSON.stringify(parts[1])}`);
     if (isDeepStrictEqual(from.value, to.value)) return void errors.push(`${at}: from and to are the same value, so nothing changes`);
     edits.push({ line: i + 1, target, path, from: from.value, to: to.value });
   });
@@ -125,6 +128,61 @@ export function parseGoLive(text: string): GoLivePlan {
   }
   if (!edits.length && !errors.length) errors.push(`golive.md names no edit; ${shape}, or write only the word none when nothing changes at go-live`);
   return { edits, errors };
+}
+
+/** The one run mode that goes live. Build's live-run check asks for exactly this, and so does the client's field map (fields.ts). */
+export const LIVE_RUN = "live";
+
+/** Every fixed value something set at go-live holds: `{type, value}`, a merge step's candidates, or the value itself. */
+function literals(v: unknown): unknown[] {
+  if (Array.isArray(v)) return v.flatMap(literals);
+  if (!isRecord(v)) return [v];
+  return "value" in v ? literals(v.value) : "candidates" in v ? literals(v.candidates) : [];
+}
+
+export const isRunMode = (key: string) => inputKey(key) === "runmode";
+/** What an edit sets a run mode to, whether its path names the run mode or it replaces a value around it. */
+function runModesSet(path: readonly string[], to: unknown): unknown[] {
+  if (path.some(isRunMode)) return path.at(-1) === "type" ? [] : literals(to);
+  if (Array.isArray(to)) return to.flatMap((v) => runModesSet([], v));
+  return isRecord(to) ? Object.entries(to).flatMap(([k, v]) => runModesSet([k], v)) : [];
+}
+
+/** Every value an edit sets a run mode to; none when it sets no run mode. */
+export const runModeSetBy = (e: GoLiveEdit): unknown[] => runModesSet(e.path, e.to);
+
+/** A conditional on the run mode in plan.md's node list or table (never its prose). */
+const RUN_MODE_GATE = /^\s*(?:\d+[.)]|[-*|])(?=.*\brun[\s_-]?mode\b).*\bconditional\b/i;
+const runModeIs = (value: string) => new RegExp(`\\brun[\\s_-]?mode\\b[\`"\\s]*(?:equals?|==?|is)[\`"\\s]*${value}(?![\\w-])`, "i");
+const [IS_LIVE, IS_PRODUCTION] = [runModeIs("live"), runModeIs("prod(?:uction)?")];
+/** The run mode check in this line opens for "production" and not for "live". Another field may have a value of that name: a tier `production` that leads to somebody. */
+const testsProduction = (line: string): boolean =>
+  !IS_LIVE.test(line) && (IS_PRODUCTION.test(line) || (/`"?prod(?:uction)?"?`\s*(?:→|->)/i.test(line) && !/`"?live"?`|"live"/.test(line)));
+
+/** Or for "live", also beside another mode. */
+const testsLive = (line: string): boolean => IS_LIVE.test(line) || /`"?live"?`|"live"/.test(line);
+const ONE_NAME = `Greenware uses "${LIVE_RUN}" as the one name for it, so use "${LIVE_RUN}" in both golive.md and the check`;
+
+/**
+ * A run mode that would never go live: golive.md sets it to one value and the live-run check asks for another, so every
+ * step behind the check stays off for good, and nothing fails. There is one value, "live", in the edit and in the check.
+ * The value belongs in a merge step. A step that calls something may take a `run_mode` of its own with other values, so an
+ * edit anywhere else counts only when the plan has a live-run check that no edit opens. `built`: asked about steps the
+ * draft keeps off, so its check doesn't ask for what golive.md says, whatever the plan wrote.
+ */
+export function runModeErrors(edits: readonly GoLiveEdit[], planText: string, built = false): string[] {
+  const lines = planText.split("\n");
+  const set = edits.filter((e) => e.target.kind === "node").map((edit) => ({ edit, to: runModesSet(edit.path, edit.to) })).filter((x) => x.to.length);
+  const opened = set.some((x) => x.to.every((v) => v === LIVE_RUN));
+  const gates = lines.filter((l) => RUN_MODE_GATE.test(l));
+  const checked = gates.length > 0;
+  // The two may well agree with each other: then no step would stay off, and the word itself is what's wrong.
+  const bothSay = !built && gates.some(testsProduction) && !gates.some((l) => !testsProduction(l) && testsLive(l));
+  return [
+    ...set.filter(({ edit, to }) => to.some((v) => v !== LIVE_RUN) && (edit.path[0] === "mergeInputMappingConfig" || (checked && !opened))).map(({ edit, to }) =>
+      `golive.md line ${edit.line} sets the run mode to ${show(to.find((v) => v !== LIVE_RUN))} at go-live${bothSay ? `. ${ONE_NAME}` : `, but the live-run check asks for "${LIVE_RUN}", so the steps behind it would never run. Set it to "${LIVE_RUN}", and have the check test run_mode Equal "${LIVE_RUN}"`}`),
+    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && testsProduction(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". ${opened ? `Test for "${LIVE_RUN}", the value golive.md sets` : ONE_NAME}`] : [])),
+  ];
 }
 
 /** golive.md in a play folder, or null when the plan declared none. */
@@ -168,7 +226,7 @@ export function holds(obj: unknown, path: string[], value: unknown): boolean {
 }
 
 export const shown = (obj: unknown, path: string[]) => {
-  const v = valueAt(obj, path);
+  const v = valueAt(hideClay(obj), path);
   return v === MISSING ? "(unset)" : show(v);
 };
 
@@ -241,7 +299,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** The value a mapped input holds as a literal (`{type:"static", value}`), or undefined when it is a reference or unset. */
-const literal = (v: unknown) => (isRecord(v) && v.type === "static" ? v.value : undefined);
+export const literal = (v: unknown) => (isRecord(v) && v.type === "static" ? v.value : undefined);
 
 /** What nodeFacts adds to a Use AI step it read and found to be Classify: it sorts into fixed categories and has no tools. */
 const CLASSIFY = "?useCase=decision";
@@ -278,6 +336,8 @@ export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; t
   if (typeof sub === "string" && sub) tools.push(`subworkflow:${sub.replace(/^workflow:/, "")}`);
   const { tools: own, ...rest } = body;
   for (const t of Array.isArray(own) ? own : []) tools.push(toolFact((t ?? {}) as Record<string, unknown>));
+  // An entry may hold another action: a fallback, a next step.
+  for (const t of Array.isArray(own) ? own : []) for (const x of nestedTools(Object.values(isRecord(t) ? t : {}))) if (!tools.includes(x)) tools.push(x);
   // A trigger's own source (Find leads) only brings records in.
   if (nodeType !== "trigger") tools.push(...new Set(nestedTools(rest)));
   return { ...(nodeType ? { nodeType } : {}), tools };
@@ -291,11 +351,14 @@ function insideClayTool(tool: string): boolean {
   return !m[3] && actionReach(m[1]!, m[2]!).reach === "inside";
 }
 
+/** A tool nodeFacts could name: a Clay action by its key, a function by its id, a message or a task. */
+const KNOWN_TOOL = /^(?:clay_action:[^/]*\/[^?]|clay_function:[^/]|subworkflow:|message$|rep_task$)/;
+
 /** A tool as a person reads it: the action's key, or the function it calls. */
 const toolName = (tool: string) => tool.replace(/^clay_action:[^/]*\//, "").replace(CLASSIFY, "");
 
 /** A tool is a call to a function: a table function by its table id, a workflow function by its subworkflow id. */
-const isCallTo = (tool: string, id: string) => tool.startsWith(`clay_function:${id}/`) || tool.startsWith(`clay_function:function:${id}/`) || tool === `subworkflow:${id}`;
+export const isCallTo = (tool: string, id: string) => tool.startsWith(`clay_function:${id}/`) || tool.startsWith(`clay_function:function:${id}/`) || tool === `subworkflow:${id}`;
 
 /** The door of an edit to a declared write switch's input on a node that calls the switched function, or null. */
 function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readonly DoorSwitch[]): { door: Door; why: string } | null {
@@ -311,7 +374,7 @@ function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readon
   return null;
 }
 
-const RUN_MODE = /run[\s_-]*mode/i;
+export const RUN_MODE = /run[\s_-]*mode/i;
 
 /** A field that decides what a step calls, wherever it sits in the node. */
 const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|message|repTask|useCase|providers|validation|agentClaygentId)$|tool|mcp|claygent|browser/i;
@@ -320,7 +383,7 @@ const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|mess
 const keysIn = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(keysIn) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [k, ...keysIn(x)]) : []);
 
 /** An edit that changes what the step calls: one of those fields, by path or inside the value it sets, or a whole tool entry. */
-const changesCall = (edit: GoLiveEdit) => {
+export const changesCall = (edit: GoLiveEdit) => {
   const inTools = edit.path[0] === "tools";
   // Under `tools` the first segment only says which list; what is set there decides.
   return (inTools && edit.path.length <= 2) || [...edit.path.slice(inTools ? 1 : 0), ...keysIn(edit.to)].some((k) => CALLS.test(k));
@@ -407,7 +470,7 @@ export function editDoor(edit: GoLiveEdit, nodes: DoorNodes | undefined, switche
   if (changesCall(edit)) return { door: "one-way", why: "changes what the step calls, which the tested draft doesn't show" };
   const outside = feedsOutside(nodes!, id);
   if (outside) return { door: "one-way", why: outside };
-  return { door: "two-way", why: RUN_MODE.test(edit.path.join(".")) || RUN_MODE.test(t.name) ? "sets the run mode; set it back to undo" : reach.why };
+  return { door: "two-way", why: RUN_MODE.test(edit.path.join(".")) ? "sets the run mode; set it back to undo" : reach.why };
 }
 
 /**
@@ -419,6 +482,8 @@ export function nodeReach(nodeType: string, tools: readonly string[] | undefined
   const isStep = nodeType === "tool" || nodeType === "agent";
   if (!isStep && !INSIDE_CLAY_NODE_TYPES.has(nodeType) && !list.length) return { inside: false, why: `a ${nodeType} node: Greenware can't tell what it reaches` };
   const outside = list.filter((x) => !insideClayTool(x));
+  // A tool whose type or name can't be read may be anything, so it isn't said to reach out.
+  if (outside.length && outside.every((x) => !KNOWN_TOOL.test(x))) return { inside: false, why: "holds a tool with no type or name that Greenware knows: Greenware can't tell what it reaches" };
   if (outside.length) return { inside: false, why: `calls ${outside.map(toolName).join(", ")}, which can reach outside Clay` };
   // No recorded tool is absence of evidence, not evidence of none.
   if (isStep && !list.length) return { inside: false, why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
@@ -442,7 +507,7 @@ export interface OutsideStep {
 }
 
 /** A function call whose every declared write switch input holds its dry-run value as a real boolean on this node, so it writes nothing. */
-function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
+export function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
   const declared = switches.filter((w) => isCallTo(tool, w.function));
   if (!declared.length) return false;
   // A table function's inputs are on its tool entry; a workflow function's are on the node.
@@ -458,41 +523,8 @@ function isDryRun(body: Record<string, unknown>, tool: string, switches: readonl
   }));
 }
 
-/**
- * The steps a run would execute that can reach outside Clay, in the order they run. Empty means every step it would
- * execute is proven to stay inside Clay; anything that can't be read is in the list, so an empty list is the only yes.
- *
- * `nodes` and `edges` are `workflows graph get --mode full`'s `nodes` and `summary.edges`, as Clay returns them;
- * wiring is read from both, in either key spelling. `start` is the first node that runs: it and every step after it
- * count. Without it the whole graph does. A call to a function with a declared write switch doesn't count while the
- * draft holds every switch input at its dry-run value; it does when one is missing, mapped or not a real boolean.
- * Pure: it makes no Clay call.
- */
-export function outsideSteps(nodes: unknown, edges: unknown, switches: readonly DoorSwitch[] = [], start?: string): OutsideStep[] {
-  const unread = (why: string): OutsideStep[] => [{ id: "", name: "the draft's graph", why }];
-  if (!Array.isArray(nodes) || !nodes.every(isRecord) || !Array.isArray(edges)) return unread("its steps and wiring can't be read, so Greenware can't tell what would run");
-  const steps = nodes.map((body) => ({ id: idOf(body), body }));
-  const { wires, complete } = wiringOf(nodes, edges);
-  // A lost edge hides the steps after it. It can't hide one from a run of the whole graph.
-  if (start !== undefined && !complete) return unread("it has a connection whose ends can't be read, so Greenware can't tell what runs after this step");
-  const runs = start === undefined ? null : reachedFrom(start, wires);
-  const present = new Set(steps.map((s) => s.id));
-  const missing = [...(runs ?? [])].filter((id) => !present.has(id)).map((id): OutsideStep => ({ id, name: id, why: "it is not in the draft's graph" }));
-  const outside = inRunOrder(steps.filter((s) => !runs || runs.has(s.id)), wires).flatMap(({ id, body }): OutsideStep[] => {
-    const { nodeType, tools = [] } = nodeFacts(body);
-    const name = str(body.name).trim() || id || "a step with no name or id";
-    if (!nodeType) return [{ id, name, why: "its type is unknown" }];
-    const live = tools.filter((x) => !isDryRun(body, x, switches));
-    // Every call it makes is a function held in dry run.
-    if (tools.length && !live.length && (nodeType === "tool" || nodeType === "subworkflow_call")) return [];
-    const reach = nodeReach(nodeType, live);
-    return reach.inside ? [] : [{ id, name, why: reach.why }];
-  });
-  return [...outside, ...missing];
-}
-
 /** Steps so that each comes after every step wired into it; a loop, and steps with nothing between them, keep the graph's order. */
-function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
+export function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
   const left = [...steps];
   const out: T[] = [];
   while (left.length) {
@@ -569,7 +601,7 @@ export function resolve(draft: DraftView, edits: GoLiveEdit[], triggerNames: Rea
 /** build.json's plan trigger name → draft trigger id, as Build declares it. Build-time check only: Gate B and Publish resolve through {@link signedTriggerNames}. */
 export function buildTriggerNames(dir: string): Map<string, string> {
   try {
-    const raw = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { triggers?: unknown };
+    const raw = JSON.parse(readFile(join(dir, "build.json"))) as { triggers?: unknown };
     return new Map((Array.isArray(raw.triggers) ? raw.triggers : []).flatMap((t) => {
       const { name, id } = (t ?? {}) as { name?: unknown; id?: unknown };
       return typeof name === "string" && typeof id === "string" ? [[name, id] as const] : [];
@@ -692,11 +724,11 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
   const names = signedTriggerNames(snap);
   const unsigned = edits.flatMap((e) => (e.target.kind === "trigger" && e.target.name && !names.has(e.target.name) ? [`trigger ${e.target.triggerType} "${e.target.name}"`] : []));
   const problem = plan?.errors.length
-    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply`
+    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject ${refString(ref)} --gate B --to plan --comment "write golive.md again as edits Publish can apply") so it is rewritten as edits Publish can apply`
     : unsigned.length
       ? `golive.md names ${unsigned.join(", ")}, but this snapshot has no signed record of that plan trigger. Build records each plan trigger's name and draft id in the signed snapshot; editing build.json after Build does not retarget an edit. Reject Gate B to Build to rebuild it`
       : null;
-  const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || (e.target.kind === "node" && RUN_MODE.test(e.target.name)));
+  const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || runModeSetBy(e).length > 0);
   const runMode = runEdits.length
     ? runEdits.map((e) => `${show(e.to)} (tested as ${show(e.from)}; ${editLabel(e)})`).join("; ")
     : "as tested: golive.md changes no run mode";
@@ -758,9 +790,7 @@ function statesBoolean(line: string, edit: GoLiveEdit, value: string): boolean {
 export function goLiveClaims(dir: string, edits: GoLiveEdit[]): string[] {
   const out: string[] = [];
   for (const file of ["verification.md", "audit.md"]) {
-    const p = join(dir, file);
-    if (!existsSync(p)) continue;
-    readFileSync(p, "utf8").split("\n").forEach((line, i) => {
+    readable(join(dir, file))?.split("\n").forEach((line, i) => {
       const low = line.toLowerCase();
       for (const e of edits) {
         const value = (typeof e.to === "string" ? e.to : JSON.stringify(e.to)).toLowerCase();

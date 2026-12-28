@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { acceptFindings, advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory, callRecord } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -28,33 +28,32 @@ async function gateA(gold = true) {
   return ref;
 }
 
-test("Gate A requests the named holdout before setup; the two waivers are separate signed decisions", async () => {
+test("Gate A shows the holdout it has no data for; a reason given there and one given at Gate B are separate signed decisions", async () => {
   const ref = await gateA(false);
   const dir = playDir(t.f, ref);
   expect(loadPlay(t.f, ref).statusMessage).toContain("gold/closed_won.csv");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "fine" })).toThrow("--waive-gold");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: " " })).toThrow("--waive-gold");
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "fix", to: "verify" })).toThrow("--to");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
-  await popup("approve", "");
-  expect(loadApproval(t.f, ref, "A")).toBeNull();
-  await popup("approve", "Pilot has no holdout labels");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Pilot has no holdout labels");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
   expect(b.statusMessage).toContain("--accept-unverified");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
   const report = join(dir, "verification.json");
   const raw = readFileSync(report, "utf8");
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "y");
+  expect(loadApproval(t.f, ref, "B")).toBeNull();
+  await popup("approve", "Limited pilot with manual labels", "yes", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
@@ -68,7 +67,8 @@ test("reopening Gate A carries its gold waiver reason into the next gate and an 
   const returned = await advance(t.f, ref, { runner: scripted });
   expect(returned).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(returned.statusMessage).toContain(`last reason: ${reason}`);
-  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  // The words are the person's own, so using them again needs the same second yes (ORCHID-793).
+  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: [reason] });
   expect(reused.waiveGold).toBe(reason);
 }, 30_000);
 
@@ -87,7 +87,8 @@ test("a Verify rejection captures dataset row IDs and refuses stale runs and mis
   const old = JSON.parse(readFileSync(file, "utf8"));
   const wf = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")).workflowId;
   const opts = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const, stage: "verify" as const };
-  expect(clayx(["workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs: { domain: "extra.example" } }])], opts).exitCode).toBe(0); // the audience holds 3 records and Verify ran them all
+  // The audience holds 3 records and Verify ran them all. A person adds the fourth: a row an agent typed never runs through a draft that could save it.
+  expect(manageTestData(t.f, ref, { operation: "add", rows: JSON.stringify([{ inputs: { domain: "extra.example" } }]), confirmed: false }).exitCode).toBe(0);
   const rows = (clayx(["workflows", "test-data", "list", wf], opts).json as { data: { id: string }[] }).data.map((r) => r.id);
   const required = rows.at(-1)!;
   expect(old.runs.some((r: { rowId: string }) => r.rowId === required)).toBe(false);
@@ -118,12 +119,12 @@ test("B rejections to Verify, Plan and Build share the same loop budget", async 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "verify", buildLoops: 1 });
   const retested = await advance(t.f, ref, { runner: scripted });
   expect(retested.stage).toBe("gate_b");
-  expect(retested.statusMessage).toContain("no Clay changes since the last rejection");
+  expect(retested.statusMessage).toContain('Build changed nothing in the draft since you said "Retest"');
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Plan a smaller pilot", to: "plan" });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", buildLoops: 2 });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_a");
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  decideShown(t.f, ref, { gate: "A", decision: "approved" });
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Try again" });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready", buildLoops: 3 }); // three loops are three rounds
@@ -157,7 +158,7 @@ test("Clay's run start time, row association and approved assertion path determi
   try {
     t.f.config.clay = "live";
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
-  "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[{"id":"trigger"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows test-data") if [[ "$3" == run ]]; then echo '{"data":[{"row":{"id":"wfts_x"},"run":{"id":"wfr_late_receipt"}}]}'; else echo '{"data":[{"id":"wfts_x","origin":"record"}]}'; fi;;
   "workflows snapshots") echo '{"data":[{"id":"${snapshotId}"}]}';;
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;
@@ -240,7 +241,7 @@ test("a replan reuses the last Gate A gold waiver instead of restating it", asyn
   reopenGate(t.f, ref, { gate: "A", comment: "Check the destination again" });
   await advance(t.f, ref, { runner: scripted });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: ["Pilot has no holdout labels"] });
   expect(loadApproval(t.f, ref, "A")!.waiveGold).toBe("Pilot has no holdout labels");
 }, 30_000);
 

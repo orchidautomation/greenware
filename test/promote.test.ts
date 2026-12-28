@@ -4,12 +4,11 @@ import { join, resolve } from "node:path";
 import { resolveBlueprints } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, saveClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { DRAFT_FILE, draftBlueprint, findLeaks, promoteRefusal, REPORT_FILE, saveDraft, scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 const MAIN = resolve(import.meta.dir, "..", "src", "cli", "main.ts");
 const SHIPPED_LOOKALIKES = resolve(import.meta.dir, "..", "blueprints", "lookalikes");
@@ -30,15 +29,15 @@ async function toGateB(): Promise<PlayRef> {
   answerQuestion(t.f, ref, "Q1", Q1_ANSWER);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
-  await advance(t.f, ref, { runner: scripted });
-  // What a real play's agents write about a client, planted where promote reads (not in Gate B's artifacts).
+  // What a real play's agents write about a client, planted where promote reads (the plan before its approval, which holds only for the plan as it was).
   const dir = playDir(t.f, ref);
   const plan = readFileSync(join(dir, "plan.md"), "utf8").replace(
     "## Gates\n",
     `## Gates\n- Acme's hard filters (${Q1_ANSWER}) run in rules before any paid node; ws_demo table t_0abc123, field f_9xyz on wf_twin1.\n- Ask Jane Doe (jane.doe@acme.com) at acme.com before changing the Globex Ops suppression list.\n`,
   );
   writeFileSync(join(dir, "plan.md"), plan);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
+  await advance(t.f, ref, { runner: scripted });
   const build = readFileSync(join(dir, "build.md"), "utf8").replace("## Deviations from plan\n", "## Deviations from plan\nAcme's AE field is f_owner2 on t_0abc123.\n");
   writeFileSync(join(dir, "build.md"), build);
   return ref;
@@ -46,7 +45,7 @@ async function toGateB(): Promise<PlayRef> {
 
 async function passedGateB(): Promise<PlayRef> {
   const ref = await toGateB();
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   return ref;
 }
@@ -218,7 +217,7 @@ describe("what promote refuses", () => {
     expect(promoteRefusal(t.f, ref)).toBe("acme/lookalikes-01 hasn't passed Gate B; it is at gate_b (gate). Promote a play after Gate B is approved.");
     expect(() => draftBlueprint(t.f, ref)).toThrow(/hasn't passed Gate B/);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     expect(promoteRefusal(t.f, ref)).toBeNull();
     appendFileSync(join(playDir(t.f, ref), "verification.md"), "\nedited after approval\n");
     expect(promoteRefusal(t.f, ref)).toMatch(/Gate B approval no longer covers its verified artifacts/);
@@ -262,7 +261,7 @@ describe("gw blueprint promote (the real CLI, no terminal)", () => {
     const refused = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`);
     expect(refused.code).not.toBe(0);
     expect(refused.err).toContain("hasn't passed Gate B; it is at gate_b (gate)");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const r = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`, "--json");
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out) as { id: string; saved: boolean; markdown: string; replacements: unknown[]; leaks: string[] };

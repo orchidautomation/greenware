@@ -10,7 +10,7 @@ import { withTwinLock } from "./twin-store.ts";
  * across `gw` processes. Nothing here changes the twin unless a rule or `runTicks` is set.
  */
 
-export const FAULT_KINDS = ["error", "timeout", "approval_required", "failed_rows", "delay"] as const;
+export const FAULT_KINDS = ["error", "timeout", "approval_required", "failed_rows", "delay", "cut_off"] as const;
 
 const FaultRule = z.object({
   /** The Clay command path, e.g. "workflows create" or "audiences fields create". */
@@ -26,6 +26,7 @@ const FaultRule = z.object({
    * approval_required: Clay holds the call for a person; `approvals approve` then performs it.
    * failed_rows: `workflows test-data run` exits 0 but starts no runs for some rows (`rows` ids, or the first N).
    * delay: the call succeeds after `delayMs`, so two processes' multi-call sequences overlap.
+   * cut_off: the call succeeds and exits 0, and only the first half of its answer arrives.
    */
   kind: z.enum(FAULT_KINDS),
   exitCode: z.number().int().optional(),
@@ -34,6 +35,11 @@ const FaultRule = z.object({
   /** Perform the write, then report the failure: the create happened, the caller never learns. Default true for timeout. */
   commit: z.boolean().optional(),
   delayMs: z.number().int().positive().optional(),
+  /**
+   * approval_required: how much of a held test its request shows. Which one live Clay does isn't recorded, so nothing may
+   * depend on it. `all`: its typed inputs too. `least`: only the step or the trigger. Unset: everything but the inputs.
+   */
+  shows: z.enum(["all", "least", "null"]).optional(),
   rows: z.union([z.number().int().positive(), z.array(z.string())]).optional(),
   seen: z.number().default(0),
   fired: z.number().default(0),
@@ -46,6 +52,7 @@ const HeldRequest = z.object({
   cwd: z.string(),
   action: z.string(),
   workflowId: z.string().optional(),
+  shows: z.enum(["all", "least", "null"]).optional(),
   decision: z.enum(["approved"]).nullable().default(null),
   result: z.unknown().optional(),
 });

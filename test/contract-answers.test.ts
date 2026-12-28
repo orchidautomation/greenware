@@ -2,13 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptFindings, advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -68,10 +67,9 @@ describe("a person's Clarify answers bind the contract (ORCHID-241)", () => {
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
     const contract = JSON.parse(readFileSync(join(playDir(t.f, ref), "contract.json"), "utf8")) as ContractFile;
     expect(contract.assertions.find((a) => a.id === "A1")?.answers).toEqual(["Q1"]);
-    const text = gateA(ref).map((l) => l.text).join("\n");
-    expect(text).toContain("Your answers, and how spec.md and plan.md say they apply them:");
-    expect(text).toContain(`  Q1 you: ${ANSWER}\n`);
-    expect(text).toContain("     contract: A1 [deterministic] Suppression runs before any paid enrichment node");
+    const text = gateA(ref).map((l) => l.text.trim()).join("\n");
+    expect(text).toContain(`Check what became of your answer to Q1: ${ANSWER}\n`);
+    expect(text).toContain("contract: A1 [deterministic] Suppression runs before any paid enrichment node");
   }, 120_000);
 
   test("an answer listed under \"Answers not tested\" with a reason passes, and Gate A warns about it", async () => {
@@ -81,7 +79,7 @@ describe("a person's Clarify answers bind the contract (ORCHID-241)", () => {
     const play = await advance(t.f, ref, { runner: runner({ spec: (ctx) => (editContract(ctx, unbind), appendSpec(ctx, `## Answers not tested\n${reason}`)) }), maxSteps: 10 });
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
     const line = gateA(ref).find((l) => l.text.includes("contract: not tested"));
-    expect(line).toEqual({ text: `     contract: not tested: ${reason.slice(2)}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" });
+    expect(line).toEqual({ text: `    contract: not tested: ${reason.slice(2)}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" });
   }, 120_000);
 
   test("an untested answer listed without a reason fails Spec", async () => {
@@ -139,7 +137,7 @@ describe("a person's Clarify answers bind the contract (ORCHID-241)", () => {
     expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
     const report = gateBReport(t.f, play);
     expect(report.assertions.find((a) => a.id === "A1")).toMatchObject({ status: "failed", answers: ["Q1"] });
-    expect(gateBLines(report).map((l) => l.text)).toContain("  ✗ A1 [deterministic] Suppression runs before any paid enrichment node: FAILED (tests your answer Q1) (ruled on by a person)");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/--accept-failed/);
+    expect(gateBLines(report).map((l) => l.text)).toContain("  ✗ A1 Suppression runs before any paid enrichment node: FAILED (tests your answer Q1) (ruled on by a person)");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/--accept-failed/);
   }, 180_000);
 });

@@ -2,15 +2,18 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../core/engine.ts";
 import { addClient, initFactory, stateDir } from "../core/factory.ts";
-import { decideGate } from "../core/gates.ts";
+import { decideGate, reviewGate } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { createPlay, loadReading, playDir, readingLines } from "../core/play.ts";
+import { createPlay, playDir, readingLines } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, red, termWidth, truncate } from "./format.ts";
 
 type Log = (line: string) => void;
 
+/** gw's own words, not a person's: they need no second yes. */
+const WHY = "Simulated play: it has no holdouts, and the backtest stays unverified.";
 const IDEA = "lookalikes off last 45 days of closed-won, routed to AEs";
 
 /**
@@ -44,7 +47,7 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   log(`${green("✓")} ${"Idea".padEnd(9)}${truncate(IDEA, width - 11)}`);
   const ref = createPlay(f, "acme", IDEA, { id: "lookalikes" });
   let play = await advance(f, ref);
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (reading) for (const l of readingLines(reading)) detail(l);
   const open = openQuestions(loadQuestions(f, play));
   step(play, `${open.length} question${open.length === 1 ? "" : "s"} only you can answer`);
@@ -54,11 +57,11 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   play = await advance(f, ref);
   step(play, "Research → Spec → Plan: spec, contract, graph and paid steps");
   person("you'd approve the plan; the demo does, waiving holdouts");
-  decideGate(f, ref, { gate: "A", decision: "approved", by: "demo", waiveGold: "Simulated play: it has no holdouts, and the backtest stays unverified." });
+  decideGate(f, ref, { gate: "A", decision: "approved", by: "demo", expectedArtifactHash: reviewGate(f, ref, "A").hash, waiveGold: WHY, confirmed: [WHY] });
   play = await advance(f, ref);
   step(play, "Build → Verify → Audit: built with the Clay CLI, tested, audited");
   person("you'd approve publishing this exact version; the demo does");
-  decideGate(f, ref, { gate: "B", decision: "approved", by: "demo", acceptUnverified: "Simulated play: it has no holdouts, and the backtest stays unverified.", ackNoStandards: true });
+  decideGate(f, ref, { gate: "B", decision: "approved", by: "demo", expectedArtifactHash: reviewGate(f, ref, "B").hash, acceptUnverified: WHY, confirmed: [WHY], ackNoStandards: true });
   play = await advance(f, ref);
   step(play, play.status === "done" ? "published (sequences never launched) and documented" : `stopped: ${play.statusMessage ?? play.status}`);
   const dir = playDir(f, ref);

@@ -1,3 +1,5 @@
+import { fieldsOf } from "./pins.ts";
+
 /**
  * Function contracts (ORCHID-291, ORCHID-293): how Greenware addresses a Clay function, which functions a workflow
  * calls, and whether a workflow function's published contract still matches what its workflow returns.
@@ -45,7 +47,7 @@ export interface CalledFunction {
   node: string;
 }
 
-type GraphNode = Record<string, unknown> & { id?: string; name?: string; nodeType?: string };
+export type GraphNode = Record<string, unknown> & { id?: string; name?: string; nodeType?: string };
 
 /** The per-node configuration of `workflows graph get <wf> --mode full` (top-level `nodes`). */
 export function graphNodes(graph: unknown): GraphNode[] {
@@ -84,8 +86,8 @@ export function returnNode(nodes: GraphNode[]): { id: string; outputs: string[] 
   const hits = nodes.filter((n) => typeof n.nodeType === "string" && /return|output/i.test(n.nodeType));
   if (hits.length !== 1) return null;
   const n = hits[0]!;
-  const outputs = schemaFields(n.outputSchema);
-  return { id: String(n.id ?? ""), outputs: outputs.length ? outputs : schemaFields(n.inputSchema) };
+  const outputs = Object.keys(fieldsOf(n.outputSchema));
+  return { id: String(n.id ?? ""), outputs: outputs.length ? outputs : Object.keys(fieldsOf(n.inputSchema)) };
 }
 
 /** The output keys a run's Return node step produced (`workflows runs get <run> --verbose`), or null when absent. */

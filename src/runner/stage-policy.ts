@@ -2,6 +2,8 @@ import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
 import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
+import { KEPT_FILE } from "../core/kept.ts";
+import { ERRORS_FILE } from "../core/private-errors.ts";
 import { WORKBOOK_FILE } from "../core/workbook.ts";
 import type { StageContext } from "./types.ts";
 
@@ -12,12 +14,12 @@ import type { StageContext } from "./types.ts";
 
 /**
  * Files in a play folder only the engine writes: its signed records (state, approvals, setup, snapshot and the signed
- * size and count evidence) and its logs and the person's words. claude-plugin/hooks/signed-files.ts guards the same list
+ * size and count evidence, and the test events it made) and its logs and the person's words. claude-plugin/hooks/signed-files.ts guards the same list
  * for a person's own sessions; a test keeps them in step.
  */
 export const ENGINE_OWNED_PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "build/graph.json", "made-events.json",
 ] as const;
 
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
@@ -77,6 +79,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
     // .clay-recheck.json lets the next attempt skip its agent; the engine signs it too, so a planted one is ignored.
     ...ENGINE_OWNED_PLAY_FILES.map((p) => write(inPlay(p))),
+    // Publish writes it: the published version, who approved it and what it costs.
+    write(inPlay("ops.md")),
     ...AGENT_CONFIG_FILES.map((p) => write(inPlay(p))),
     // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
     // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
@@ -88,6 +92,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The workbook a play rebuilds, as the engine read it. It isn't signed itself: the signed state.json holds its hash.
     write(inPlay(WORKBOOK_FILE)),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
+    // How the idea was read, which the person confirmed: Decompose writes it, every later stage only reads it.
+    ...(ctx.stage === "decompose" ? [] : [write(inPlay("breakdown.json"))]),
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one). This play's is named by
     // its own folder too: when plays/<client> is a link, the first rule doesn't reach where it leads (ORCHID-722).
@@ -95,6 +101,10 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
     // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
     write(inPlay(".greenware/context/**")),
+    // What the steps of a test run and Clay said, as gw clay kept it: gw show and Build's prompt repeat it.
+    write(inPlay(ERRORS_FILE)),
+    // What the person agreed to, as gw saved it (kept.ts): the files the stages read are compared with it.
+    write(inPlay(KEPT_FILE)),
     write(`${CLAY_SKILLS}/**`),
     // Greenware's own Clay CLI (ORCHID 591): its launcher runs every Clay call, so no stage may rewrite it.
     write(`${dirname(dirname(privateClayLauncher()))}/**`),

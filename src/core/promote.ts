@@ -24,6 +24,7 @@ import { currentApproval, loadApproval } from "./gates.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { type AnswerChoices, answerChoices, isPlace } from "./promote-choices.ts";
 import { loadQuestions } from "./questions.ts";
+import { loadReps } from "./reps.ts";
 import { Breakdown, Contract } from "./schemas.ts";
 
 export const DRAFT_FILE = "blueprint.draft.md";
@@ -347,6 +348,8 @@ export function scrubTerms(f: Factory, ref: PlayRef): ScrubTerms {
     const name = nameFromEmail(m[0]);
     if (name) people.add(name);
   }
+  // The client's reps, by the list a person confirmed: a plan may name one in its text.
+  for (const r of loadReps(f, ref.client).reps) if (r.name) people.add(r.name);
   const clientNames = [...new Set([client.name, client.id, client.clayWorkspaceName].filter((x): x is string => !!x && x.trim().length >= MIN_LITERAL))];
   // "acme" of acme.example is the brand too.
   const site = client.domain?.replace(/^www\./, "").split(".")[0];

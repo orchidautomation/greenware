@@ -1,8 +1,14 @@
+import type { ClayCallResult } from "../src/clay/clayx.ts";
+import { AUDIENCE_LOOKUP } from "../src/clay/audience-lookup.ts";
+import { compareCompanies } from "../src/core/person-companies.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClayTwin } from "../src/clay/twin.ts";
+import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
+import { runHandlers } from "../src/clay/twin-code.ts";
+import { PACKAGE_ROOT } from "../src/core/factory.ts";
+import { whoCode } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** A run on the twin follows the graph and records each step (ORCHID-768). */
@@ -27,7 +33,7 @@ const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });
 const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
 const inputs = (properties: object) => ({ type: "object", properties });
-const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
+const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: actionKey === AUDIENCE_LOOKUP.key ? AUDIENCE_LOOKUP.packageId : "pkg_clay", inputMappingConfig }];
 const rule = (id: string, field: string, operator: string, value?: unknown) => ({ id, name: id, condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: [field], operator, ...(value === undefined ? {} : { value }) }] } });
 
 function draft(trigger: object) {
@@ -51,7 +57,7 @@ const DEDUPE = `def handler(context):
         if company["domain"] not in seen:
             seen.add(company["domain"])
             kept.append(company)
-    return {"companies": kept, "removed": len(context.get_input("first")) + len(context.get_input("second")) - len(kept)}
+    return {"companies": kept, "removed": len(context.get_input("first") or []) + len(context.get_input("second") or []) - len(kept)}
 `;
 const RESULT = `def handler(context):
     return {"owner": context.get_input("owner") or "unassigned", "enriched": len(context.get_input("results") or [])}
@@ -63,7 +69,7 @@ function lookalikes() {
   const search = (name: string) => d.node({ nodeType: "tool", name, inputSchema: inputs({ domain: pin(d.start, "$.domain") }), tools: action("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: d.start }] });
   const first = search("Search A");
   const second = search("Search B");
-  const dedupe = d.node({ nodeType: "code", name: "Remove duplicates", code: DEDUPE, inputSchema: inputs({ first: pin(first, "$.result.companies", "array"), second: pin(second, "$.result.companies", "array") }), outputSchema: { companies: { type: "array" }, removed: "number" }, incomingEdges: [{ sourceNode: first }, { sourceNode: second }] });
+  const dedupe = d.node({ nodeType: "code", name: "Remove duplicates", code: DEDUPE, inputSchema: inputs({ first: pin(first, "$.result.companies", "array"), second: pin(second, "$.result.companies", "array") }), outputSchema: { type: "object", properties: { companies: { type: "array" }, removed: { type: "number" } }, required: ["companies", "removed"] }, incomingEdges: [{ sourceNode: first }, { sourceNode: second }] });
   const us = d.node({ nodeType: "conditional", name: "US only", conditionalMode: "rules", inputSchema: inputs({ country: pin(d.start, "$.country") }), rulesConditionalConfig: { rules: [rule("us", "country", "Equal", "United States")] }, incomingEdges: [{ sourceNode: dedupe }] });
   const enrich = d.node({ nodeType: "tool", name: "Enrich each", listMode: true, listEntriesRef: { sourceNodeId: dedupe, path: "$.companies" }, listFailureMode: "fail_at_end", tools: action("enrich-company", { domain: { type: "item", path: "$.domain" } }), incomingEdges: [{ sourceNode: us, ruleId: "us" }] });
   const agent = d.node({ nodeType: "agent", name: "Read the deal", incomingEdges: [{ sourceNode: enrich }] });
@@ -75,8 +81,8 @@ function lookalikes() {
     tools: action("upsert-audiences-record", { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["owner"]), "recordFields|owner": ref("{{owner}}") }),
     incomingEdges: [{ sourceNode: live, ruleId: "live" }],
   });
-  const result = d.node({ nodeType: "code", name: "Run output", code: RESULT, inputSchema: inputs({ owner: pin(agent, "$.deal_owner"), results: pin(enrich, "$.results", "array") }), outputSchema: { owner: "string", enriched: "number" }, incomingEdges: [{ sourceNode: live, isDefaultRoute: true }] });
-  const rejected = d.node({ nodeType: "code", name: "Rejected", code: 'def handler(context):\n    return {"status": "skipped:not_us"}\n', inputSchema: inputs({}), outputSchema: { status: "string" }, incomingEdges: [{ sourceNode: us, isDefaultRoute: true }] });
+  const result = d.node({ nodeType: "code", name: "Run output", code: RESULT, inputSchema: inputs({ owner: pin(agent, "$.deal_owner"), results: pin(enrich, "$.results", "array") }), outputSchema: { owner: { type: "string", description: "owner" }, enriched: { type: "number", description: "enriched" } }, incomingEdges: [{ sourceNode: live, isDefaultRoute: true }] });
+  const rejected = d.node({ nodeType: "code", name: "Rejected", code: 'def handler(context):\n    return {"status": "skipped:not_us"}\n', inputSchema: inputs({}), outputSchema: { status: { type: "string", description: "status" } }, incomingEdges: [{ sourceNode: us, isDefaultRoute: true }] });
   return { ...d, first, dedupe, us, enrich, agent, live, write, result, rejected };
 }
 
@@ -140,8 +146,8 @@ test("runs steps lists and filters steps, and runs get --verbose carries their p
 
 test("a step that fails says why, fails its run, and stops what follows; other rows go on", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ n: { type: "number" } }) });
-  const half = d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    print("got", context.get_input("n"))\n    return {"x": 10 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: "number" }, incomingEdges: [{ sourceNode: d.start }] });
-  const typed = d.node({ nodeType: "code", name: "Label", code: 'def handler(context):\n    return {"label": context.get_input("x")}\n', inputSchema: inputs({ x: pin(half, "$.x", "number") }), outputSchema: { label: "string" }, incomingEdges: [{ sourceNode: half }] });
+  const half = d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    print("got", context.get_input("n"))\n    return {"x": 10 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: { type: "number", description: "x" } }, incomingEdges: [{ sourceNode: d.start }] });
+  const typed = d.node({ nodeType: "code", name: "Label", code: 'def handler(context):\n    return {"label": context.get_input("x")}\n', inputSchema: inputs({ x: pin(half, "$.x", "number") }), outputSchema: { label: { type: "string", description: "label" } }, incomingEdges: [{ sourceNode: half }] });
   const [zero, five] = run(d.wf, [{ inputs: { n: 0 } }, { inputs: { n: 5 } }]) as [string, string];
   expect(clay("workflows", "runs", "get", zero, "--nodes")).toMatchObject({ status: "failed", error: expect.stringContaining("Divide: ZeroDivisionError"), nodes: [{ status: "failed", errors: [expect.stringContaining("ZeroDivisionError")] }, { status: "skipped" }] });
   expect(steps(d.wf, five, "--node-id", half)[0]).toMatchObject({ status: "completed", stepOutputs: { x: 2 }, statusDetail: "printed: got 5" });
@@ -151,7 +157,7 @@ test("a step that fails says why, fails its run, and stops what follows; other r
 
 test("a Repeat's failed items fail the step, or are left out with ignore_errors", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
-  const each = d.node({ nodeType: "code", name: "Each", listMode: true, listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, code: 'def handler(context):\n    return {"up": context.item.upper()}\n', outputSchema: { up: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const each = d.node({ nodeType: "code", name: "Each", listMode: true, listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, code: 'def handler(context):\n    return {"up": context.item.upper()}\n', outputSchema: { up: { type: "string", description: "up" } }, incomingEdges: [{ sourceNode: d.start }] });
   const row = [{ inputs: { list: ["a", 1, "b"] } }];
   const [strict] = run(d.wf, row) as [string];
   expect(clay("workflows", "runs", "get", strict).status).toBe("failed");
@@ -169,7 +175,7 @@ test("a Repeat's failed items fail the step, or are left out with ignore_errors"
 
 test("a required output left empty fails its step, except where only a live run could fill it, which the step says", () => {
   const d = draft({ triggerType: "audience_segment", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" }, run_id: { type: "string" } }) });
-  const echo = (name: string, path: string) => d.node({ nodeType: "code", name, code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', inputSchema: inputs({ v: pin(d.start, path) }), outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const echo = (name: string, path: string) => d.node({ nodeType: "code", name, code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', inputSchema: inputs({ v: pin(d.start, path) }), outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
   const receipt = echo("Receipt", "$.run_id");
   const [first] = run(d.wf, [{ recordId: 101 }]) as [string];
   expect(steps(d.wf, first, "--node-id", receipt)[0]).toMatchObject({ status: "completed", statusDetail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
@@ -261,13 +267,13 @@ test("a run that fails is charged for the steps before the failure and the faile
   expect(clay("workflows", "runs", "get", id)).toMatchObject({ status: "failed", dataCreditsUsed: 0, actionCreditsUsed: 1 });
 });
 
-test("steps the twin can't compute answer the same marked value for the same input; a record lookup answers the stored record", () => {
+test("steps the twin can't compute answer the same value for the same input, marked; enrichment and a record lookup answer the stored record", () => {
   const d = draft({ triggerType: "audience_segment", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
   const add = (name: string, key: string, mapping: object) => d.node({ nodeType: "tool", name, tools: action(key, mapping), incomingEdges: [{ sourceNode: d.start }] });
   const enrich = add("Enrich", "enrich-company", { domain: ref("{{domain}}") });
   const lookup = add("Look up", "lookup-audiences-record", { entity_type: lit("ACCOUNT"), domain: ref("{{domain}}") });
   const suppress = d.node({ nodeType: "tool", name: "Suppress", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: d.start }] });
-  const score = d.node({ nodeType: "agent", name: "Score", agentName: "Scorer", agentPrompt: "Score {{domain}}", outputSchema: { score: { type: "number", minimum: 1, maximum: 5 }, tier: { type: "select", options: '[{"text":"A"},{"text":"B"}]' }, reason: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const score = d.node({ nodeType: "agent", name: "Score", agentName: "Scorer", agentPrompt: "Score {{domain}}", outputSchema: { score: { type: "number", minimum: 1, maximum: 5, description: "score" }, tier: { type: "select", options: '[{"text":"A"},{"text":"B"}]', description: "tier" }, reason: { type: "string", description: "reason" } }, incomingEdges: [{ sourceNode: d.start }] });
   const write = add("Write", "upsert-audiences-record", { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["industry"]), "recordFields|industry": lit("Changed") });
   const rows = clay("workflows", "test-data", "add", d.wf, "--rows", '[{"recordId":101},{"recordId":103}]').data as { id: string }[];
   const start = () => clay("workflows", "test-data", "run", d.wf, "--rows", rows.map((r) => r.id).join(",")).runs.map((r: Json) => r.workflowRunId) as [string, string];
@@ -278,13 +284,15 @@ test("steps the twin can't compute answer the same marked value for the same inp
     expect(out(again, node)).toEqual(out(one, node));
     expect(out(other, node)).not.toEqual(out(one, node));
   }
-  expect(out(one, enrich)).toMatchObject({ success: true, result: { name: expect.stringMatching(/^simulated /), employee_count: expect.any(Number) } });
+  expect(out(one, enrich)).toMatchObject({ success: true, result: { name: "Northwind", employee_count: 180, country: "United States" }, simulatorAssumption: expect.stringContaining("Simulated: ") });
   const answer = out(one, score);
   expect([answer.score >= 1 && answer.score <= 5, ["A", "B"].includes(answer.tier), answer.reason.startsWith("simulated ")]).toEqual([true, true, true]);
   expect(out(one, lookup).result).toMatchObject({ found: true, record: { fields: { org_name: "Northwind", industry: "Financial Services" } }, records: [{ fields: { id: 101 } }] });
   expect([out(one, suppress).result, out(other, suppress).result]).toEqual([{ suppressed: true, reason: "customer" }, { suppressed: false, reason: "none" }]);
-  expect(steps(d.wf, one, "--node-id", write)[0]).toMatchObject({ stepOutputs: { result: { recordId: "101", created: false } }, statusDetail: expect.stringContaining("no record was changed") });
-  expect(clay("audiences", "records", "get", "--entity-type", "companies", "--ids", "101").data[0].fields.industry).toBe("Financial Services");
+  expect(steps(d.wf, one, "--node-id", write)[0]).toMatchObject({ stepOutputs: { result: { recordId: "101", created: false } }, statusDetail: expect.stringContaining('it saved "industry" on companies record 101') });
+  // The save is kept (ORCHID-744): the second run's lookup reads what the first run wrote.
+  expect(out(again, lookup).result.record.fields.industry).toBe("Changed");
+  expect(clay("audiences", "records", "get", "--entity-type", "companies", "--ids", "101").data[0].fields.industry).toBe("Changed");
 });
 
 test("nodes test records its step: --inputs replace, --source-run reuses, --from-here follows the draft on", () => {
@@ -303,7 +311,7 @@ test("nodes test records its step: --inputs replace, --source-run reuses, --from
 
 test("a workflow function runs its own graph and answers its bound outputs", () => {
   const fn = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
-  const tidy = fn.node({ nodeType: "code", name: "Tidy", code: 'def handler(context):\n    return {"domain": context.get_input("domain").lower()}\n', inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), outputSchema: { domain: "string" }, incomingEdges: [{ sourceNode: fn.start }] });
+  const tidy = fn.node({ nodeType: "code", name: "Tidy", code: 'def handler(context):\n    return {"domain": context.get_input("domain").lower()}\n', inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), outputSchema: { domain: { type: "string", description: "domain" } }, incomingEdges: [{ sourceNode: fn.start }] });
   clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { clean: { type: "string" } } }, outputRefs: { clean: { sourceNodeId: tidy, path: "$.domain" } } }));
   const d = draft({ triggerType: "manual", inputSchema: inputs({ site: { type: "string" } }) });
   const caller = d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ site: pin(d.start, "$.site") }), inputMappingConfig: { domain: ref("{{site}}") }, incomingEdges: [{ sourceNode: d.start }] });
@@ -311,9 +319,105 @@ test("a workflow function runs its own graph and answers its bound outputs", () 
   expect(steps(d.wf, id, "--node-id", caller)[0]!.stepOutputs).toEqual({ success: true, result: { clean: "acme.example" } });
 });
 
+test("what is simulated says so through a function, a function inside a function and a pin with no edge, wherever a run is read", () => {
+  const packageId = twinCatalog().actions.find((a) => a.actionKey === "find-company-lookalikes-v2")!.packageId;
+  const similar = { nodeType: "tool", name: "Similar", tools: [{ toolType: "clay_action", actionKey: "find-company-lookalikes-v2", actionPackageId: packageId, inputMappingConfig: { company_identifier: ref("{{domain}}"), locations: lit(["Texas"]) } }] };
+  const takes = { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) };
+  const PLAIN = 'def handler(context):\n    return {"ok": "yes"}\n';
+  /** A function that runs `spec`, then a step that adds nothing to say, and gives back what `path` of the first holds. */
+  const wrap = (spec: object, path: string) => {
+    const fn = draft(takes);
+    const step = fn.node({ inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: fn.start }] });
+    fn.node({ nodeType: "code", name: "After", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: { type: "string", description: "ok" } }, incomingEdges: [{ sourceNode: step }] });
+    clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { companies: { type: "array" } } }, outputRefs: { companies: { sourceNodeId: step, path } } }));
+    return { nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") } };
+  };
+  const once = wrap(similar, "$.result.companies");
+  const twice = wrap(once, "$.result.companies");
+  const COUNT = 'def handler(context):\n    return {"n": len(context.get_input("companies"))}\n';
+  for (const [spec, depth] of [[similar, 0], [once, 1], [twice, 2]] as const) {
+    const d = draft(takes);
+    const found = d.node({ inputSchema: inputs({ domain: pin(d.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: d.start }] });
+    const between = d.node({ nodeType: "code", name: "Between", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: { type: "string", description: "ok" } }, incomingEdges: [{ sourceNode: d.start }] });
+    // Its value comes from the search, and its edge from a step that has nothing to do with it.
+    const counted = d.node({ nodeType: "code", name: "Count", code: COUNT, inputSchema: inputs({ companies: pin(found, "$.result.companies", "array") }), outputSchema: { n: { type: "number", description: "n" } }, incomingEdges: [{ sourceNode: between }] });
+    const [id] = run(d.wf, [{ inputs: { domain: "northwind.example" } }]) as [string];
+    const [source, plain, after] = [found, between, counted].map((node) => steps(d.wf, id, "--node-id", node)[0]!.statusDetail as string | undefined);
+    expect([depth, source, after, plain]).toEqual([depth, expect.stringMatching(/simulated result: .* did not run.*Not applied, because the workspace holds nothing to judge locations by/), expect.stringContaining("after a simulated step"), undefined]);
+    expect(source!.split("inside the function: ").length - 1).toBe(depth);
+    // `runs get --nodes` is where Verify looks. The note is the simulator's own field there.
+    for (const flag of ["--nodes", "--verbose"]) {
+      const nodes = clay("workflows", "runs", "get", id, flag).nodes as Json[];
+      expect([flag, ...[found, between, counted].map((node) => nodes.find((n) => n.nodeId === node)!.simulatorNote)]).toEqual([flag, source, undefined, after]);
+    }
+  }
+});
+
+test("a step real Clay would fail says so on the step that calls it: through functions, a Repeat, a simulated step before it, and a function that fails later", () => {
+  const takes = { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) };
+  // It reads an input it doesn't declare, so real Clay leaves its required output empty.
+  const blind = { nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("domian")}\n', outputSchema: { v: { type: "string", description: "v" } } };
+  const similar = { nodeType: "tool", name: "Similar", tools: [{ toolType: "clay_action", actionKey: "find-company-lookalikes-v2", actionPackageId: twinCatalog().actions.find((a) => a.actionKey === "find-company-lookalikes-v2")!.packageId, inputMappingConfig: { company_identifier: ref("{{domain}}") } }] };
+  const wrap = (...specs: Json[]) => {
+    const fn = draft(takes);
+    let last = fn.start;
+    for (const spec of specs) last = fn.node({ ...spec, ...(spec.name === "Blind" ? {} : { inputSchema: inputs({ domain: pin(fn.start, "$.domain") }) }), incomingEdges: [{ sourceNode: last }] });
+    clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { v: { type: "string" } } }, outputRefs: { v: { sourceNodeId: last, path: "$.v" } } }));
+    return { nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") } };
+  };
+  const once = wrap(blind);
+  // Between its own first step and the function's end, one more step fails outright.
+  const stops = wrap(blind, { nodeType: "code", name: "Stop", code: "def handler(context):\n    raise ValueError('no')\n" });
+  const each = { ...once, listMode: true, listFailureMode: "ignore_errors" };
+  for (const [what, spec, status] of [["the step", blind, "completed"], ["a function", once, "completed"], ["a function in a function", wrap(once), "completed"], ["after a simulated step", wrap(similar, blind), "completed"], ["a Repeat", each, "completed"], ["a function that fails", stops, "failed"]] as const) {
+    const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, list: { type: "array" } }) });
+    const step = d.node({ ...spec, ...(spec === blind ? {} : { inputSchema: inputs({ domain: pin(d.start, "$.domain") }) }), ...(spec === each ? { listEntriesRef: { sourceNodeId: d.start, path: "$.list" } } : {}), incomingEdges: [{ sourceNode: d.start }] });
+    const [id] = run(d.wf, [{ inputs: { domain: "northwind.example", list: ["a", "b"] } }]) as [string];
+    const note = steps(d.wf, id, "--node-id", step)[0]!.statusDetail as string;
+    expect([what, note.split("REAL CLAY WOULD FAIL THIS STEP: ").length - 1]).toEqual([what, 1]);
+    const shown = clay("workflows", "runs", "get", id, "--nodes").nodes.find((n: Json) => n.nodeId === step);
+    expect({ what, ...shown }).toMatchObject({ what, status, simulatorNote: note, clayWouldFail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
+  }
+  // A Repeat that ignores errors goes on without the items real Clay would fail, so it is marked only when none is left.
+  const some = { nodeType: "code", name: "Some", code: 'def handler(context):\n    return {"v": "x" if context.item == "a" else None}\n', outputSchema: { v: { type: "string", description: "v" } }, listMode: true };
+  for (const [listFailureMode, list, marked] of [["ignore_errors", ["a", "b"], false], ["ignore_errors", ["b", "c"], true], [undefined, ["a", "b"], true]] as const) {
+    const fn = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    fn.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: fn.start, path: "$.list" }, incomingEdges: [{ sourceNode: fn.start }] });
+    const d = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    d.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, incomingEdges: [{ sourceNode: d.start }] });
+    d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ list: pin(d.start, "$.list", "array") }), inputMappingConfig: { list: ref("{{list}}") }, incomingEdges: [{ sourceNode: d.start }] });
+    const [id] = run(d.wf, [{ inputs: { list } }]) as [string];
+    for (const n of clay("workflows", "runs", "get", id, "--nodes").nodes as Json[]) {
+      expect({ list, name: n.nodeName, marked: n.clayWouldFail !== undefined, note: n.simulatorNote }).toEqual({ list, name: n.nodeName, marked, note: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP") });
+    }
+  }
+  // What it hands on is what real Clay would: the items that are left, in order.
+  const d3 = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+  const kept = d3.node({ ...some, code: some.code.replace('== "a"', '!= "b"'), listFailureMode: "ignore_errors", listEntriesRef: { sourceNodeId: d3.start, path: "$.list" }, incomingEdges: [{ sourceNode: d3.start }] });
+  const counted = d3.node({ nodeType: "code", name: "Count", code: 'def handler(context):\n    return {"n": len(context.get_input("all"))}\n', inputSchema: inputs({ all: pin(kept, "$.results", "array") }), outputSchema: { n: { type: "number", description: "n" } }, incomingEdges: [{ sourceNode: kept }] });
+  const [three] = run(d3.wf, [{ inputs: { list: ["a", "b", "c"] } }]) as [string];
+  expect(steps(d3.wf, three, "--node-id", kept, "--parent-only")[0]).toMatchObject({ status: "completed", stepOutputs: { results: [{ v: "x" }, { v: "x" }] }, mapReduceStats: { totalEntries: 3, successCount: 2, failedCount: 1 }, statusDetail: expect.stringMatching(/REAL CLAY WOULD FAIL THIS STEP.*1 of 3 items failed and were left out/) });
+  expect(steps(d3.wf, three, "--node-id", counted)[0]!.stepOutputs).toEqual({ n: 2 });
+  // Nothing is marked where real Clay would run it too.
+  const d = draft(takes);
+  d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
+  const [id] = run(d.wf, [{ inputs: { domain: "a.example" } }]) as [string];
+  expect(clay("workflows", "runs", "get", id, "--nodes").nodes[0]).not.toHaveProperty("clayWouldFail");
+});
+
+test("a function that fails after a simulated step says what was simulated", () => {
+  const fn = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const enrich = fn.node({ nodeType: "tool", name: "Enrich", tools: action("enrich-company", { domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: fn.start }] });
+  fn.node({ nodeType: "code", name: "Stop", code: "def handler(context):\n    raise ValueError('too small')\n", incomingEdges: [{ sourceNode: enrich }] });
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const caller = d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") }, incomingEdges: [{ sourceNode: d.start }] });
+  const [id] = run(d.wf, [{ inputs: { domain: "northwind.example" } }]) as [string];
+  expect(steps(d.wf, id, "--node-id", caller)[0]).toMatchObject({ status: "failed", errors: [expect.stringContaining("the function failed at Stop")], statusDetail: expect.stringContaining("inside the function: Enrich: simulated result") });
+});
+
 test("runs query counts and pages runs by status, time and batch, and refuses what isn't recorded", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ n: { type: "number" } }) });
-  d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    return {"x": 1 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: "number" }, incomingEdges: [{ sourceNode: d.start }] });
+  d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    return {"x": 1 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: { type: "number", description: "x" } }, incomingEdges: [{ sourceNode: d.start }] });
   const [bad, good, last] = run(d.wf, [{ inputs: { n: 0 } }, { inputs: { n: 1 } }, { inputs: { n: 2 } }]) as [string, string, string];
   const query = (q: string, ...rest: string[]) => call("workflows", "runs", "query", "run", "--query", q, ...rest);
   expect(query('select from runs where status = "failed"').json).toMatchObject({ mode: "select", data: [{ id: bad, status: "failed", trigger: { id: d.trigger }, inputFieldCount: 1 }] });
@@ -338,4 +442,111 @@ test("a machine without Python answers not modelled, with a hint, and starts no 
     expect(JSON.parse(r.stderr).error).toMatchObject({ code: "twin_unsupported", retryable: false, hint: expect.stringContaining("install Python 3") });
   }
   expect(clay("workflows", "runs", "list", d.wf).data).toEqual([]);
+});
+
+test("a retest of a tool needs only the values that come from the bad run typed, not a setting the step fixes (ORCHID-782)", () => {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const blind = d.node({ nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
+  const search = d.node({ nodeType: "tool", name: "Search", inputSchema: inputs({ v: pin(blind, "$.v") }), tools: action("find-similar-companies", { domain: ref("{{v}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: blind }] });
+  const [source] = run(d.wf, [{ inputs: { domain: "acme.com" } }]) as [string];
+  const test = (from: string, ...typed: string[]) => clay("workflows", "nodes", "test", d.wf, search, "--source-run", from, ...typed).runId as string;
+  const marked = (id: string) => clay("workflows", "runs", "get", id, "--nodes").nodes[0].clayWouldFail !== undefined;
+  const alone = test(source); // its own run holds the tool alone, with both values
+  expect(marked(alone)).toBe(true);
+  for (const [given, bad] of [[{ limit: 5 }, true], [{ v: "x.example", limit: 5 }, true], [{ v: "x.example", domain: "x.example" }, false]] as const) {
+    expect({ given, bad: marked(test(alone, "--inputs", JSON.stringify(given))) }).toEqual({ given, bad });
+  }
+});
+
+test("where the deals have no owner, an account agent gives the company's own, and none for a deal's", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
+    const agent = d.node({ nodeType: "agent", name: "Read the account", incomingEdges: [{ sourceNode: d.start }] });
+    clay("workflows", "nodes", "create-account-agent", d.wf, agent, "--name", "Reader");
+    const text = { type: "string", description: "A CRM user ID" };
+    clay("workflows", "nodes", "update", d.wf, agent, "--input", JSON.stringify({ outputSchema: { deal_owner: text, account_owner_id: text, owner_id: text } }));
+    const [northwind, initech] = run(d.wf, [{ recordId: 101 }, { recordId: 103 }]) as [string, string];
+    expect(steps(d.wf, northwind, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: OWNER_ID, owner_id: OWNER_ID });
+    expect(steps(d.wf, initech, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: null, owner_id: null });
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("a people trigger gives a person's own fields and the record IDs of their companies: no owner and no domain", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
+    const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { type: "object", properties: { got: { type: "array" } }, required: ["got"] }, incomingEdges: [{ sourceNode: d.start }] });
+    const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-in-audiences", { entityType: lit("ACCOUNT"), "fields|fieldsToFilterBy": lit(["__entity_id__"]), "fields|__entity_id__": ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
+    const [kofi, lena] = run(d.wf, [{ recordId: 107 }, { recordId: 108 }]) as [string, string];
+    const got = (id: string) => steps(d.wf, id, "--node-id", echo)[0]!.stepOutputs.got;
+    // Two companies, each only its record ID, and nothing of the person outside `fields`.
+    expect(got(kofi)).toEqual(["Kofi", [{ id: expect.any(Number) }, { id: expect.any(Number) }], null]);
+    expect(got(lena)).toEqual(["Lena", [], null]);
+    // The owner is on the company, found by that ID.
+    expect(JSON.stringify(steps(d.wf, kofi, "--node-id", read)[0]!.stepOutputs)).toContain("005SIM");
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("a filter on people judges all its conditions on the company on one company, and somebody with no company meets none", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const group = (combinationMode: string, ...items: object[]) => ({ type: "GroupOp", combinationMode, items });
+    const owner = (operator: string, value?: string) => ({ type: "BinOp", key: "sfdc_owner_id", dataPath: ["account_entity_field_values", "field", "sfdc_owner_id"], operator, ...(value ? { value } : {}), entityType: "ACCOUNT" });
+    const named = (value: string) => ({ type: "BinOp", key: "first_name", dataPath: ["contact_entity_field_values", "field", "first_name"], operator: "Equal", value, entityType: "CONTACT" });
+    const count = (...items: object[]) => clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify(group("And", ...items))).count as number;
+    // Lena has no company: neither with an owner nor without one.
+    expect([count(named("Lena")), count(named("Lena"), group("Or", owner("Empty"), owner("NotEmpty"))), count(named("Lena"), owner("Empty"))]).toEqual([1, 0, 0]);
+    // Ines has one company with an owner and one without: each is met by one of them, both by none, however deep they stand.
+    expect([count(named("Ines"), owner("Empty")), count(named("Ines"), owner("NotEmpty")), count(named("Ines"), owner("Empty"), owner("NotEmpty")), count(group("And", named("Ines"), owner("Empty")), owner("NotEmpty"))]).toEqual([1, 1, 0, 0]);
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("the steps the handoff reference gives for people read every company, and hold whoever has one that couldn't be read", async () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const part = readFileSync(join(PACKAGE_ROOT, "knowledge", "synthesis", "07-handoffs-graph.md"), "utf8").split("### The owners of a person's companies")[1]!;
+    const [steps1, code] = ["json", "python"].map((x) => new RegExp("```" + x + "\\n([\\s\\S]*?)```").exec(part)![1]!) as [string, string];
+    const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
+    const lookupPackage = AUDIENCE_LOOKUP.packageId;
+    const ids: Record<string, string> = { trigger: d.start, package: lookupPackage };
+    for (const step of JSON.parse(steps1) as { name: string }[]) ids[step.name] = d.node({ ...JSON.parse(JSON.stringify(step).replace(/"<([^>]+)>"/g, (all, name: string) => (ids[name] ? JSON.stringify(ids[name]) : all))), ...("code" in step ? { code } : {}) });
+    const RILEY = OWNER_ID;
+    const SAM = OWNER_ID.replace("1AAA", "2AAA");
+    const reps = [RILEY, SAM].map((ownerId, i) => ({ ownerId, name: `Rep ${i}`, email: `rep${i}@acme.example`, status: "active" })) as unknown as Parameters<typeof whoCode>[0];
+    const who = d.node({ nodeType: "code", name: "Who", code: whoCode(reps, false), inputSchema: inputs({ owner_id: pin(ids.Owner!, "$.owner_ids", "array") }), outputSchema: { send_to: { type: "string", description: "send to" }, reason: { type: "string", description: "reason" } }, incomingEdges: [{ sourceNode: ids.Owner! }] });
+    // Riley twice; Riley and Sam; Sam and a company without an owner; no company.
+    const got = run(d.wf, [105, 104, 106, 108].map((recordId) => ({ recordId }))).map((id) => { const x = steps(d.wf, id, "--node-id", who)[0]!.stepOutputs; return x.send_to || x.reason; });
+    expect(got).toEqual([RILEY, expect.stringMatching(/^held: this person's companies have different owners: /), SAM, expect.stringMatching(/^held: no owner was read for this person: /)]);
+    // Clay's own list of their companies, beside what the runs had: Riley twice is the one that shows something.
+    const read = async (calls: string[][]) => calls.map((x) => ({ exitCode: 0, json: clay(...x) }) as unknown as ClayCallResult);
+    const person = (id: number, companies: number, owners: string[]) => ({ id: String(id), companies: (clay("audiences", "records", "get", "--entity-type", "people", "--ids", String(id)).data[0].relatedRecords.items as { recordId: number }[]).slice(0, companies).map((x) => String(x.recordId)), owners });
+    expect(await compareCompanies(read, [person(105, 2, [RILEY, RILEY]), person(104, 2, [RILEY, SAM]), person(108, 0, [])], "sfdc_owner_id")).toEqual({ same: 2, several: 1, unsure: 1, missed: 0, companies: 0, otherOwner: 0, wrong: [] });
+    expect(await compareCompanies(read, [person(105, 1, [RILEY]), person(105, 2, [SAM, SAM])], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 1, companies: 1, otherOwner: 1, wrong: [0, 1] });
+    // Riley and Sam have a company each: the step got one of them, or a third person. Only the right two can't be told.
+    for (const used of [[RILEY], [SAM], [RILEY, OWNER_ID.replace("1AAA", "3AAA")]]) expect(await compareCompanies(read, [person(104, 2, used)], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 0, companies: 0, otherOwner: 1, wrong: [0] });
+    // One lookup failed and is left out of the list, or found nothing.
+    const answer = (...records: object[]) => ({ success: true, result: { records } });
+    const found = answer({ fields: { sfdc_owner_id: RILEY } });
+    const none = answer({ fields: { sfdc_owner_id: null } });
+    const accounts = [{ id: 1 }, { id: 2 }];
+    const two = answer({ fields: { sfdc_owner_id: RILEY } }, { fields: { sfdc_owner_id: RILEY } });
+    // More than one match, and answers in a shape nobody has seen: none of them picks an owner.
+    const odd = [two, answer("x" as unknown as object), answer({ fields: [RILEY] }), { success: true, result: [{ sfdc_owner_id: RILEY }] }, { success: true, result: { records: { sfdc_owner_id: RILEY } } }, null];
+    expect(runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: odd.map((x) => ({ inputs: { accounts, read: [found, x] } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids)).toEqual(odd.map(() => [RILEY, null]));
+    const owners = runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: [[found], [found, answer()], [found, answer({ fields: { id: 1 } })], [found, none]].map((read) => ({ inputs: { accounts, read } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids);
+    expect(owners).toEqual([[RILEY, null], [RILEY, null], [RILEY, null], [RILEY, ""]]);
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
 });

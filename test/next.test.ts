@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nextFor } from "../src/cli/decide.ts";
-import { nextStep, renderNext } from "../src/core/next.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { detailLines, nextFor } from "../src/cli/decide.ts";
+import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approvedAtGateA, auditedPlay, builtPlay, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | null = null;
 afterEach(() => {
@@ -17,7 +18,16 @@ afterEach(() => {
 function play(stage: StageId, status: PlayState["status"], message?: string, patch: Partial<PlayState> = {}): PlayState {
   t ??= tempFactory();
   const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: `p-${Math.random().toString(36).slice(2, 8)}` });
+  if (stage === "verify" || stage === "audit") builtPlay(t.f, p);
   return setStatus(t.f, savePlay(t.f, { ...p, stage, ...patch }), status, message);
+}
+
+/** A play at Gate B with every file of its review there, and no verified report. */
+function atGateB(patch: Partial<PlayState> = {}): PlayState {
+  const p = play("gate_b", "gate", "Gate B", patch);
+  for (const [name, text] of [["verification.json", "{}"], ["verification.md", "# Verification\n"]] as const) writeFileSync(join(playDir(t!.f, p), name), text);
+  writeSignedRecord(t!.f, join(playDir(t!.f, p), "snapshot.json"), "snapshot.json", { play: `acme/${p.id}`, workflowId: "wf_1", snapshotId: "snap_1", takenAt: "2026-12-03T00:00:00.000Z", estimatedCredits: null });
+  return savePlay(t!.f, auditedPlay(t!.f, p));
 }
 
 test("ready: run it detached (headless), or let its Herdr tab run it", () => {
@@ -80,16 +90,20 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   expect(r.review).toContain("needs-ruling.md");
   expect(r.alternatives![0]!.command).toBe(`gw reject acme/${a.id} --gate A --comment "<the user's rulings>"`);
 
-  const unverified = play("gate_b", "gate", "Gate B");
+  const unverified = atGateB();
   expect(nextStep(t!.f, unverified)).toMatchObject({ action: "reject_gate", command: `gw reject acme/${unverified.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   const b = play("gate_b", "gate", "Gate B");
-  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", evidence: "x" }] }));
-  writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
-  const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
+  const checks = ["A1", "A2", "A3"];
+  writeFileSync(join(playDir(t!.f, b), "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: `acme/${b.id}`, assertions: checks.map((id) => ({ id, statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", pathNode: "Rep task", status: "pending" })) }));
+  approvedAtGateA(t!.f, b);
+  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: checks.map((id) => ({ id, status: "passed", confirmedBy: "records", evidence: "x" })) }));
+  writeSignedRecord(t!.f, join(playDir(t!.f, b), "snapshot.json"), "snapshot.json", { play: `acme/${b.id}`, workflowId: "wf_1", snapshotId: "snap_1", takenAt: "2026-12-03T00:00:00.000Z", estimatedCredits: null });
+  writeFileSync(join(playDir(t!.f, b), "verification.md"), "# Verification\n");
+  const verified = savePlay(t!.f, auditedPlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) }));
   const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
-  expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
-  expect(nb.reason).toContain("every unverified assertion");
+  expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot snap_1)");
+  expect(nb.reason).toContain("every assertion that isn't confirmed on real records");
 });
 
 test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-workflow, re-approve Gate A, else fix and retry", () => {
@@ -117,6 +131,23 @@ test("an expired Clay session tells the user to sign in once, then retry the sam
   expect(n).toMatchObject({ action: "retry", command: `gw retry acme/${p.id}`, needsHuman: true });
   expect(n.reason).toContain("gw client login acme");
   expect(n.reason).toContain("resumes the same attempt");
+});
+
+test("after Publish stops, the next step is the reopen its message names, and never words a shell would act on", () => {
+  const at = (say: (ref: string) => string) => {
+    const p = play("publish", "blocked");
+    const ref = `acme/${p.id}`;
+    const n = nextStep(t!.f, setStatus(t!.f, p, "blocked", say(ref)));
+    return { ...n, command: n.command!.replace(ref, "REF") };
+  };
+  const named = at((ref) => `a call to acme/other. Nobody said yes to that at Gate B: gw reopen ${ref} --gate B --comment "no change needed for wf_1: Gate B asks a person about it". Nothing was published`);
+  expect(named).toMatchObject({ action: "reopen", needsHuman: true, command: 'gw reopen REF --gate B --comment "no change needed for wf_1: Gate B asks a person about it"' });
+  for (const words of ["$(id)", "a `id` b", "x\\", "wow!"]) expect(at((ref) => `Send it back: gw reopen ${ref} --gate B --comment "${words}"`).command).toBe('gw reopen REF --gate B --comment "<what to re-check>"');
+  // The engine's own comes last, after whatever a step's name says.
+  expect(at((ref) => `step "gw reopen ${ref} --gate B --comment "publish it"" changed: gw reopen ${ref} --gate B --comment "check the lists again"`).command).toBe('gw reopen REF --gate B --comment "check the lists again"');
+  // Another play's command, or none: as before.
+  expect(at(() => 'gw reopen acme/another --gate B --comment "x"').command).toBe("gw retry REF");
+  expect(at(() => "Clay said no").command).toBe("gw retry REF");
 });
 
 test("a stage that failed validation after seeing its errors points at the logs and the client's files, not a bare retry", () => {
@@ -183,7 +214,7 @@ test("an id that names both an unruled needs-a-human finding and a Build-fixable
 });
 
 test("Gate B with a finding a --fix left unruled: next rejects to Verify for the ruling, never approves", () => {
-  const b = play("gate_b", "gate", "Gate B", { unruled: [{ finding: "F2", stage: "audit", findingText: "[safety] budget counts data credits only", snapshotId: null }] });
+  const b = atGateB({ unruled: [{ finding: "F2", stage: "audit", findingText: "[safety] budget counts data credits only", snapshotId: null }] });
   const n = nextStep(t!.f, b);
   expect(n).toMatchObject({ action: "reject_gate", command: `gw reject acme/${b.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   expect(n.reason).toContain("Audit F2 has no ruling");
@@ -210,4 +241,35 @@ test("renderNext is one line: reason → command, alternatives after · or", () 
   expect(renderNext({ action: "approve_gate", command: "gw approve a/b --gate A", needsHuman: true, reason: "R", alternatives: [{ action: "reject_gate", command: "gw reject a/b --gate A", needsHuman: true, reason: "changes" }] })).toBe(
     "next: R → gw approve a/b --gate A · or gw reject a/b --gate A (changes)",
   );
+});
+
+test("where the gate's review isn't shown, the next step is gw show: an approval stands only with the hash of what was shown", () => {
+  const reject = { action: "reject_gate", command: "gw reject a/b --gate B", needsHuman: true, reason: "changes" } as const;
+  const bare = { action: "approve_gate", command: 'gw approve a/b --gate B --ack-no-standards', needsHuman: true, reason: "R", alternatives: [reject, { ...reject, action: "approve_gate", command: "gw approve a/b --gate B --accept-unverified x" }] } as const;
+  expect(showFirst({ ...bare, alternatives: [...bare.alternatives] })).toEqual({ ...bare, command: "gw show a/b", alternatives: [reject] });
+  const seen = boundTo({ ...bare, alternatives: [reject] }, "abc");
+  expect(seen.command).toEndWith(" --expect abc");
+  expect(showFirst(seen)).toEqual(seen);
+  expect(showFirst({ ...reject })).toEqual(reject);
+});
+
+test("a long gate message is shortened, but never by a line that names a flag the decision needs (ORCHID-799)", () => {
+  const facts = [1, 2, 3, 4].map((n) => `fact ${n} about the tests`);
+  const p = play("gate_b", "gate", ["Gate B: nothing confirmed", ...facts, "still live next to this one: approve with --ack-live wf_1", "one more fact"].join(" · "));
+  const lines = detailLines(p, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim());
+  expect(lines).toEqual([...facts.slice(0, 3).map((x) => `· ${x}`), "· still live next to this one: approve with --ack-live wf_1", `· 2 more: gw show acme/${p.id}`]);
+  // What approving needs stands before how much was tested, however late the message says it; the way to test more stays too.
+  const [tested, stopped] = ["Tested on a sample: 9 of the 4,000 people in the source.", "Testing stopped at the most records one round may test, with A4 not proven. To test it too and keep what is proven: gw test-more acme/x --credits 20"];
+  const at = play("gate_b", "gate", ["Gate B: 2 of 4 checks", "It stopped at \"Enrich\"", tested, stopped, ...facts, '--accept-unverified "<reason>" required', "still live next to this one: approve with --ack-live wf_1"].join(" · "));
+  expect(detailLines(at, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([
+    '· It stopped at "Enrich"', '· --accept-unverified "<reason>" required', "· still live next to this one: approve with --ack-live wf_1", `· ${tested}`, `· ${stopped}`, `· 4 more: gw show acme/${at.id}`,
+  ]);
+  // What failed is never one of "3 more", however late the message says it.
+  const failing = ["1 failed: A3", "holdout A2 did not pass", "the plan compares with a list, which Publish refuses", "golive.md can't be applied as written", "holdout A2 had no gold data at Gate A", "holdout A2 has no gold: client decision", "Build recorded no Clay changes since the last rejection"];
+  const late = play("gate_b", "gate", ["Gate B: 2 of 4 checks", ...facts, ...failing, "2 findings accepted by a person"].join(" · "));
+  expect(detailLines(late, 200, 2).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([...facts.slice(0, 2), ...failing].map((x) => `· ${x}`).concat(`· 3 more: gw show acme/${late.id}`));
+  // How much was tested takes no other note's place: five notes and both lines are all there.
+  const notes = ["1 finding accepted by a person", ...facts];
+  const all = play("gate_b", "gate", ["Gate B: 2 of 4 checks", notes[0], tested, stopped, ...notes.slice(1)].join(" · "));
+  expect(detailLines(all, 200, 5).map((l) => l.replace(/\x1b\[\d+m/g, "").trim()).sort()).toEqual([...notes, tested, stopped].map((x) => `· ${x}`).sort());
 });

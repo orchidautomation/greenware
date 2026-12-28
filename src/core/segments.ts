@@ -1,14 +1,22 @@
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { notOurs, resourcesNow, saidOfNamed } from "../clay/answers.ts";
+import { CALL_RUNS_MS, clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, pendingCreate, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { canBeMadeBy, confirmable, sinceSent, whyNot } from "../clay/made-by.ts";
+import { addResource, loadResources } from "../clay/resources.ts";
+import { SETTLE_S } from "./draft-lock.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { badFileError, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
+import { listConditions, listError } from "./filter-lists.ts";
+import { badFileError, nowIso, readFile, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { acquireLease, createExclusive, holderName, newRunId } from "./lease.ts";
+import { type LedgerResolution, type LedgerStart, readLedger, unanswered } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { SegmentContract, SegmentCount } from "./schemas.ts";
 import { verifyDslAstCut } from "./setup.ts";
+import { clockTime } from "./wait-out.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 
 function readContract(dir: string) {
@@ -21,10 +29,21 @@ function readContract(dir: string) {
   }
 }
 
+/** The filter's conditions that compare with a list Clay may not read as one. `own`: with the values, for what is shown and not saved. */
+const listErrors = (dir: string, own: boolean) => listConditions(readContract(dir).contract.filter).map((c) => listError("segment.json: the filter", c, own));
+
+/** The same for a segment waiting at Gate A. A contract that can't be read has a refusal of its own when it is saved. */
+export function segmentListErrors(dir: string): string[] {
+  try {
+    return listErrors(dir, true);
+  } catch {
+    return [];
+  }
+}
+
 export function validateSegmentContract(dir: string): string[] {
   try {
-    readContract(dir);
-    return [];
+    return listErrors(dir, false);
   } catch (e) {
     return [(e as Error).message];
   }
@@ -154,14 +173,63 @@ function sameFilter(counted: unknown, saved: unknown, entity: keyof typeof FILTE
       (k === "entityType" ? String(v).toUpperCase() === FILTER_ENTITY[entity] : !FILTER_GRAMMAR.has(k)));
 }
 
+/** The filter segment.json has for the audience of that name, and whether one Clay shows is that cut. Null when the play has none of that name. */
+export function segmentFilter(dir: string, name: string): { filter: unknown; same: (saved: unknown) => boolean } | null {
+  if (!existsSync(join(dir, "segment.json"))) return null;
+  const { contract } = readContract(dir);
+  return contract.name === name ? { filter: contract.filter, same: (saved) => sameFilter(contract.filter, saved, contract.entityType) } : null;
+}
+
 function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: SegmentContract): boolean {
   return saved.name === contract.name && saved.entityType.toLowerCase() === contract.entityType && sameFilter(contract.filter, saved.filter, contract.entityType);
 }
 
-const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()) });
-const Claim = z.object({ intent: z.string(), id: z.string().min(1).optional() });
+const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()), createdAt: z.string().optional().catch(undefined) });
+type SavedAudience = z.infer<typeof SavedAudience>;
+const Claim = z.object({ play: z.string().optional(), id: z.string().min(1).optional() });
 
-export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void): string {
+/** The claim on a segment name: who sent a create for it, and the audience once Clay confirmed it. One cut short names nobody. */
+function readClaim(path: string): z.infer<typeof Claim> | null {
+  if (!existsSync(path)) return null;
+  const text = readFile(path);
+  try {
+    return Claim.parse(JSON.parse(text));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * A create under a name that Clay may have acted on. It was sent at `since` and had ended by `until`: when its answer came,
+ * or its deadline when none did. `use`: what it made, as a person named it (`gw client resolve-call … happened --use`).
+ * `call`: its id in the ledger. `cutOff`: gw was killed before it saw an answer.
+ */
+interface SentCreate { play: string | null; since?: string; until: string; use?: string; call?: string; cutOff?: boolean }
+
+/** Those the ledger has, the latest last. One Clay refused, or a person recorded as did-not-happen, made nothing. */
+function sentCreates(f: Factory, options: ClayCallOptions, nameKey: string): SentCreate[] {
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, options.client.id);
+  const same = (c: { mode: string; args: string[] }) => c.mode === options.mode && c.args?.[0] === "audiences" && c.args[1] === "create" &&
+    c.args[c.args.indexOf("--name") + 1]?.trim().toLowerCase() === nameKey;
+  return [
+    ...calls.filter((c) => same(c) && !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen")
+      .map((c) => ({ play: c.play, since: c.began, until: c.ts, use: c.resolution?.use, call: c.callId })),
+    // The `clay` process outlives a gw that was killed, so only the call's own deadline says when it is over.
+    ...[...interrupted, ...inFlight, ...resolved.filter((c) => c.resolution.outcome === "happened")].filter(same)
+      .map((c: LedgerStart & { resolution?: LedgerResolution }) => ({ play: c.play, since: c.ts, until: c.deadline, use: c.resolution?.use, call: c.callId, cutOff: !inFlight.includes(c) })),
+  ].sort((a, b) => Date.parse(a.since ?? a.until) - Date.parse(b.since ?? b.until));
+}
+
+/**
+ * Save the approved segment as an audience, once. The claim is written before Clay is asked to create anything and stays
+ * until Clay's answer is known, so an approval after a kill, a timeout or an unreadable answer looks the name up first.
+ * Only an audience gw's own record shows to be this play's is used: the id Clay confirmed, or, when no answer came, the
+ * one a person named as what the create made, else the exact approved segment made while a create of this play could have
+ * been running. Every other audience of that name is named and left alone. A create is sent only when no audience has the
+ * name and no earlier one can still arrive.
+ * `settleMs`: how long after a call is over what it made may take to show in Clay.
+ */
+export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void, settleMs = SETTLE_S * 1000): string {
   const { dir, contract, binding, options } = inputs(f, ref, "gate_a");
   const countFile = join(dir, "segment-count.json");
   if (!existsSync(countFile)) throw new FactoryError("No signed segment-count.json; run Spec again.");
@@ -177,59 +245,119 @@ export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) =>
   if (live < contract.count.min || live > contract.count.max) {
     throw new FactoryError(`Gate A can't save "${contract.name}": the filter now matches ${live} records, outside the contract bounds ${contract.count.min}–${contract.count.max}. Nothing was saved; reject Gate A to revise.`);
   }
+  // One at a time for a client: two approvals that both find no audience would each create one.
+  const turn = acquireLease(f, { client: ref.client, id: ".segment-save" }, newRunId());
+  if ("busy" in turn) throw new FactoryError(`Another approval is saving a segment for ${ref.client} (${holderName(turn.busy)}). Nothing was created; approve again once it's done.`);
+  try {
+    const saved = createOrFind(f, contract, binding, options, evidence.mac, settleMs, report);
+    writeJson(join(dir, "segment-saved.json"), signRecord(f.root, { play: binding.play, id: saved.id, name: contract.name, entityType: contract.entityType, count: evidence.count, countMac: evidence.mac }));
+    return saved.id;
+  } finally {
+    turn.release();
+  }
+}
+
+function createOrFind(
+  f: Factory, contract: SegmentContract, binding: ReturnType<typeof inputs>["binding"], options: ClayCallOptions, intent: string, settleMs: number, report?: (line: string) => void,
+): SavedAudience {
   const claims = join(f.root, ".greenware", "segment-saves");
   const nameKey = contract.name.trim().toLowerCase();
   const path = join(claims, sha256([binding.mode, binding.workspace, nameKey]) + ".json");
-  const claim = existsSync(path) ? readJson(path, Claim) : null;
-  const intent = evidence.mac;
-  if (claim && (claim.intent !== intent || !claim.id)) {
-    throw new FactoryError(`Segment name "${contract.name}" is already reserved or a previous create is unconfirmed. Reconcile ${path} with Clay; no create was retried.`);
-  }
   const reservation = { play: binding.play, workspace: binding.workspace, mode: binding.mode, name: contract.name, intent };
-  for (const entity of ["companies", "people"]) {
-    if (audiencesNamed(options, entity, nameKey).some((a) => a.id !== claim?.id)) {
-      throw new FactoryError(`An audience named "${contract.name}" already exists. Choose a new segment name; no audience was changed.`);
+  const newName = `Choose a new segment name: gw reject ${binding.play} --gate A --comment "<the new name>"`;
+  const look = () => ["companies", "people"].flatMap((entity) => audiencesNamed(options, entity, nameKey));
+  const read = (id: string) => SavedAudience.safeParse(call(options, ["audiences", "get", id])).data;
+  /** `by`: the create gw judged to have made it, or a person named it for. The entry names that call, so a person can still say no. */
+  const keep = (a: SavedAudience, by?: SentCreate): SavedAudience => {
+    // A create cut short was never registered, and gw retire goes by the registry.
+    if (!loadResources(f, options.client).some((x) => x.kind === "audience" && x.id === a.id)) {
+      addResource(f, options.client, { kind: "audience", id: a.id, name: contract.name, entityType: contract.entityType, createdAt: nowIso(), stage: "gate_a", play: binding.play, workspaceId: binding.workspace, mode: binding.mode, ...(by?.call ? { fromCall: by.call, takenAt: nowIso(), ...(by.since ? { since: by.since } : {}) } : {}) });
+    }
+    writeJson(path, { ...reservation, id: a.id });
+    return a;
+  };
+  /** Whether a person said that it isn't this play's. What Greenware has on record for the client is no longer in question. */
+  const notThisPlays = (id: string) => notOurs(f, options.client.id, { kind: "audience", name: contract.name, play: binding.play }).ids.has(id) &&
+    !resourcesNow(f, options.client).some((r) => !r.pending && r.kind === "audience" && r.id === id);
+  const sentByPlay = () => sentCreates(f, options, nameKey).filter((c) => c.play === binding.play);
+  /** The audience a create of this play left under the name, or null when there is none. Throws when what is there isn't known to be it. */
+  const ownAudience = (found: { id: string }[], confirmed?: string, before = ""): { audience: SavedAudience; by?: SentCreate } | null => {
+    if (!found.length) return null;
+    // Beside one that a person said isn't this play's, another of that name can still be.
+    const theirs = found.filter((a) => notThisPlays(a.id));
+    if (confirmed) found = found.filter((a) => a.id === confirmed);
+    else if (theirs.length < found.length) found = found.filter((a) => !theirs.includes(a));
+    if (found.length > 1) throw new FactoryError(`${before}Clay holds ${found.length} audiences named "${contract.name}" (${found.map((a) => a.id).join(", ")}). gw can't tell which one is this play's. Remove the extras in Clay, then approve again. No other was created.`);
+    const audience = read(found[0]!.id);
+    if (!audience || !isCountedAudience(audience, contract)) throw new FactoryError(`${before}An audience named "${contract.name}" (${found[0]!.id}) exists in Clay but isn't the approved segment; it wasn't changed. ${newName}`);
+    if (confirmed) return { audience, by: sentByPlay().filter((c) => c.use === confirmed).at(-1) };
+    // Whether a create of this play can have made it is the shared rule's to say. Anything but a clear yes is the person's to settle.
+    // A create whose audience a person has named made that one and no other.
+    const mine = sentByPlay().filter((c) => !c.use);
+    const fits = (c?: SentCreate) => canBeMadeBy({ kind: "audience", row: audience, since: c?.since, until: c?.until, read: (args) => { const r = clayx(args, options); return r.exitCode === 0 ? r.json : undefined; } });
+    const judged = mine.map((c) => ({ c, j: fits(c) }));
+    const said = saidOfNamed(f, options.client, options.play!, "audience", audience);
+    const maker = judged.filter(({ j }) => "found" in j && !j.found.why).at(-1)?.c;
+    if (maker && !said) return { audience, by: maker };
+    const last = judged.at(-1)?.j;
+    const why = notThisPlays(audience.id) ? whyNot({ ...audience, createdAt: null, why: "said not ours" }) : !last ? "there is no record that this play made it"
+      : maker ? whyNot({ ...audience, createdAt: null, why: "may be said not ours" }) : "unread" in last ? last.unread : `${whyNot(last.found)}${sinceSent(last.found.createdAt, judged.at(-1)!.c.since)}`;
+    // Only what a person alone can tell is theirs to say, and only of a create that has no answer yet.
+    const ask = notThisPlays(audience.id) ? undefined : judged.filter(({ c, j }) => c.call && "found" in j && (!j.found.why || confirmable(j.found.why)) && (c.cutOff || pendingCreate(options, c.call))).at(-1)?.c.call;
+    throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and gw doesn't take it for what this play's save made: ${why}. It wasn't changed. ${newName}${ask ? `. If you know that this play's save made it, say so, then approve again: gw client resolve-call ${options.client.id} ${ask} happened --use ${audience.id}` : ""}`);
+  };
+
+  const claim = readClaim(path);
+  // A person's word on the last create comes before what gw took for it. After it, only that one is this play's.
+  const named = sentByPlay().at(-1)?.use;
+  // What gw took for it stops counting once a person has said that it isn't this play's.
+  const id = named ?? (claim?.id && !notThisPlays(claim.id) ? claim.id : undefined);
+  const ours = claim?.play === binding.play || (named !== undefined && !claim?.play);
+  let found = look();
+  if (ours && id && !found.some((a) => a.id === id)) {
+    const r = clayx(["audiences", "get", id], options);
+    if (r.exitCode === 0) {
+      const audience = SavedAudience.safeParse(r.json).data;
+      if (!found.length && audience?.id === id && isCountedAudience(audience, contract)) return keep(audience, named ? sentByPlay().at(-1) : undefined);
+      throw new FactoryError(`The audience this play saved (${id}) was changed in Clay and is no longer "${contract.name}" as approved. No other was created. Change it back in Clay and approve again, or save another. ${newName}`);
+    }
+    if (!notFound(r)) call(options, ["audiences", "get", id]);
+    if (found.length) throw new FactoryError(`The audience this play saved (${id}) is no longer in Clay, and another one named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}). It isn't this play's, so it wasn't changed. ${newName}`);
+  }
+  // A create that got no answer may still be on its way.
+  if (!found.length && claim && !id) {
+    // The claim is written just before its create is sent. Without the ledger's line for it, it counts as sent then.
+    const claimed = statSync(path).mtimeMs;
+    const sent = sentCreates(f, options, nameKey).flatMap((c) => (Date.parse(c.since ?? "") >= Math.floor(claimed) && Number.isFinite(Date.parse(c.until)) ? [Date.parse(c.until)] : []));
+    const by = (sent.length ? Math.max(...sent) : claimed + CALL_RUNS_MS) + settleMs;
+    const left = () => by - Date.now();
+    if (left() > 0) {
+      report?.(`An earlier save of "${contract.name}" got no answer from Clay, and what it made may still show up there for up to ${Math.ceil(left() / 1000)} seconds. Looking for it until then (about ${clockTime(by, Date.now())}) before creating one. You can stop this and approve again later: nothing is lost, and nothing is created twice.`);
+    }
+    while (!found.length && left() > 0) {
+      Bun.sleepSync(Math.min(left() > 60_000 ? 15_000 : 5_000, left()));
+      found = look();
     }
   }
-  let result: unknown;
-  if (claim?.id) {
-    result = call(options, ["audiences", "get", claim.id]);
-  } else {
-    mkdirSync(claims, { recursive: true });
-    try {
-      writeFileSync(path, JSON.stringify(reservation), { flag: "wx" });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      throw new FactoryError(`Another approval reserved segment "${contract.name}". No create was sent.`);
-    }
-    const r = clayx(["audiences", "create", "--entity-type", contract.entityType, "--name", contract.name, "--filter", JSON.stringify(contract.filter)], { ...options, engineSegmentSave: true });
-    if (r.exitCode === 0) result = r.json;
-    else {
-      const failed = `Segment creation failed (exit ${r.exitCode}): ${r.stderr.trim()}`;
-      if (definitelyNotAccepted(r)) {
-        rmSync(path, { force: true });
-        throw new FactoryError(`${failed}. Nothing was approved.`);
-      }
-      const named = audiencesNamed(options, contract.entityType, nameKey);
-      if (named.length > 1) throw new FactoryError(`${failed}. Clay now holds ${named.length} audiences named "${contract.name}" (${named.map((a) => a.id).join(", ")}); remove the extras in Clay, then approve again. No create was retried.`);
-      if (!named.length) {
-        rmSync(path, { force: true });
-        throw new FactoryError(`${failed}. Clay has no audience named "${contract.name}", so nothing was created. Nothing was approved.`);
-      }
-      result = call(options, ["audiences", "get", named[0]!.id]);
-      const exact = SavedAudience.safeParse(result);
-      if (!exact.success || !isCountedAudience(exact.data, contract)) {
-        rmSync(path, { force: true });
-        throw new FactoryError(`${failed}. An audience named "${contract.name}" (${named[0]!.id}) exists in Clay but isn't the counted segment; it wasn't changed. Choose a new segment name.`);
-      }
-    }
+  if (found.length && !ours) throw new FactoryError(`An audience named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}); it wasn't changed. ${newName}`);
+  const left = ownAudience(found, id);
+  if (left) {
+    report?.(`Clay already has "${contract.name}" (${left.audience.id}) exactly as approved, from an earlier save of this play: used as it is, and no other was created.`);
+    return keep(left.audience, left.by);
   }
-  const saved = SavedAudience.safeParse(result);
-  if (!saved.success || !isCountedAudience(saved.data, contract) || (claim?.id && saved.data.id !== claim.id)) {
-    throw new FactoryError("Clay did not confirm the exact counted segment. Reconcile the reserved name in Clay; no update or second create was sent.");
+
+  mkdirSync(claims, { recursive: true });
+  if (claim) writeJson(path, reservation);
+  else if (!createExclusive(path, JSON.stringify(reservation))) throw new FactoryError(`Another approval reserved segment "${contract.name}". No create was sent.`);
+  const r = clayx(["audiences", "create", "--entity-type", contract.entityType, "--name", contract.name, "--filter", JSON.stringify(contract.filter)], { ...options, engineSegmentSave: true });
+  const made = r.exitCode === 0 ? SavedAudience.safeParse(r.json).data : undefined;
+  if (made && isCountedAudience(made, contract)) return keep(made);
+  const why = r.exitCode === 0 ? `Clay did not confirm the exact counted segment. ` : `Segment creation failed (exit ${r.exitCode}): ${r.stderr.trim()}. `;
+  if (definitelyNotAccepted(r)) {
+    rmSync(path, { force: true });
+    throw new FactoryError(`${why}Nothing was approved.`);
   }
-  const id = saved.data.id;
-  if (!claim) writeJson(path, { ...reservation, id });
-  writeJson(join(dir, "segment-saved.json"), signRecord(f.root, { play: binding.play, id, name: contract.name, entityType: contract.entityType, count: evidence.count, countMac: intent }));
-  return id;
+  const now = ownAudience(look(), undefined, why);
+  if (now) return keep(now.audience, now.by);
+  throw new FactoryError(`${why}Clay shows no audience named "${contract.name}" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.`);
 }

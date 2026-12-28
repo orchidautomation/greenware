@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { sha256 } from "../src/core/fsutil.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // S3 (GREE-14 #8 #10 #11 #12 #17 #18 #20, GREE-17 #8): loop budget and retry semantics.
 // Each test is a probe from handoffs/GREE-14-probes/ turned into a regression test.
@@ -238,6 +240,25 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     expect(play.accepted![0]!.text).toContain("allowance 200");
   }, 90_000);
 
+  test("a finding accepted under another plan is asked again, word for word the same or not (ORCHID-775)", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const verify: Override = verifyWith((v) => (v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "over the ceiling", fix: "Accept or reject the 180-credit overrun" }));
+    const run = () => advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
+    await run();
+    expect(acceptFindings(t.f, ref, { comment: "The overrun is fine.", by: "sam" }).accepted).toMatchObject([{ finding: "A2", plan: loadApproval(t.f, ref, "A")!.artifactHash }]);
+    // The same draft and the same words, once with the ruling given on this plan and once on another.
+    const again = (plan?: string) => {
+      const play = loadPlay(t.f, ref);
+      savePlay(t.f, { ...play, stage: "verify", status: "ready", accepted: play.accepted!.map((x) => (plan ? { ...x, plan } : x)) });
+      return run();
+    };
+    expect((await again()).stage).toBe("gate_b");
+    const play = await again("a hash of another plan");
+    expect(play).toMatchObject({ stage: "verify", status: "manual" });
+    expect(play.statusMessage).toContain("A2: Accept or reject the 180-credit overrun");
+  }, 90_000);
+
   test("a finding whose text changed is asked again", async () => {
     t = tempFactory();
     const ref = await toGateA();
@@ -252,6 +273,29 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     const play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
     expect(play).toMatchObject({ stage: "verify", status: "manual" });
     expect(play.statusMessage).toContain("A2: Accept or reject the 400-credit overrun");
+  }, 90_000);
+
+  test("a ruling on a finding with an address taken out is asked again on the next draft, cited or not: another address reads the same", async () => {
+    for (const cites of [{}, { ruling: "verify.A2" }]) {
+      t = tempFactory();
+      const ref = await toGateA();
+      let n = 0;
+      const verify: Override = verifyWith((v) => {
+        n++;
+        v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "sent", fix: `Accept that ${n === 1 ? "sam" : "kim"}@globex.example is written to`, ...(n > 1 ? cites : {}) };
+        if (n === 1) v[0] = { id: "A1", status: "failed", evidence: "dropped", fix: "Hold lookup-failed rows" };
+      });
+      const run = () => advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
+      await run();
+      acceptFindings(t.f, ref, { comment: "Hold them. That one asked for it.", by: "sam" });
+      const asked = await run();
+      expect(asked).toMatchObject({ stage: "verify", status: "manual" });
+      expect(asked.statusMessage).toContain("A2: Accept that … is written to");
+      // Ruled on for this draft, the play goes on.
+      acceptFindings(t.f, ref, { comment: "This one asked for it too.", by: "sam" });
+      expect(await run()).toMatchObject({ stage: "gate_b", status: "gate" });
+      t.cleanup();
+    }
   }, 90_000);
 
   test("the Verify prompt points at the rulings", () => {
@@ -319,3 +363,43 @@ describe("the Audit loop comes from finding severities (GREE-14 #20)", () => {
     expect(fixList).not.toContain("pick the sender name");
   }, 60_000);
 });
+
+test("a row Greenware wrote and someone uploaded never passes Verify, whichever read of the test rows fails (ORCHID-775)", async () => {
+  t = tempFactory();
+  const ref = await toGateA();
+  // The rows the scripted Verify ran, as Clay shows them after a CSV upload of ones Greenware wrote.
+  let failAt = 0;
+  const path = join(t.f.root, ".greenware", "twin", "state.json");
+  const was = new Map<string, string>();
+  const uploaded: Override = async (ctx) => {
+    // Back to their own origins first: no test saves the rows of a CSV that an agent uploaded.
+    writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(path, "utf8")), (key, value) => {
+      if (key === "testRows") for (const row of value) row.origin = was.get(row.id) ?? row.origin;
+      return value;
+    }));
+    const r = await scripted.runStage(ctx);
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    const wrote: unknown[] = [];
+    JSON.stringify(state, (key, value) => {
+      if (key === "testRows") for (const row of value) was.set(row.id, was.get(row.id) ?? row.origin), (row.origin = "csv"), wrote.push(row.inputs);
+      return value;
+    });
+    writeFileSync(path, JSON.stringify(state));
+    const dir = join(t.f.root, ".greenware", "invented-rows");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sha256([refString(ref)])}.json`), JSON.stringify(wrote));
+    injectFault(t.f.root, { command: "workflows test-data list", kind: "error", exitCode: 1, code: "bad", message: "no", skip: failAt });
+    return r;
+  };
+  await advance(t.f, ref, { runner: withOverrides({ verify: uploaded }), maxSteps: 1 });
+  const said: string[] = [];
+  for (failAt = 0; failAt < 4; failAt++) {
+    clearFaults(t.f.root);
+    savePlay(t.f, { ...loadPlay(t.f, ref), stage: "verify", status: "ready" });
+    const play = await advance(t.f, ref, { runner: withOverrides({ verify: uploaded }), maxSteps: 1 });
+    expect([failAt, play.stage, play.attempts.at(-1)!.outcome]).toEqual([failAt, "verify", "flawed"]);
+    said.push(play.attempts.at(-1)!.errors.join());
+  }
+  expect(said[0]).toContain("Cannot read the test dataset");
+  expect(said[3]).toContain("Greenware wrote in test-rows/, uploaded as a CSV");
+}, 60_000);

@@ -20,7 +20,6 @@ export const TONE_COLOR = { needs: "#f9e2af", stopped: "#f38ba8", done: "#a6e3a1
 /** The question counts a play's chrome needs. */
 export interface QuestionCounts {
   open: number;
-  total: number;
   /** The question the maestro is asking now (Q3), when it is asking one. */
   asking?: string | null;
 }
@@ -36,7 +35,7 @@ export interface PlayChrome {
   stage: string;
   /** The board (viewer) pane's title: "acme/la-01 · Gate A · needs you". */
   boardTitle: string;
-  /** The maestro pane's title: "maestro · asking Q3 of 8". */
+  /** The maestro pane's title: "maestro · asking Q3 · 2 open". */
   maestroTitle: string;
   /** The terminal window's title while this play is focused. */
   windowTitle: string;
@@ -77,7 +76,7 @@ export function chromeState(play: PlayState, q: QuestionCounts): { state: string
 
 function maestroTitle(play: PlayState, q: QuestionCounts, state: string, tone: Tone): string {
   if (play.status === "waiting_human" && play.stage !== "plan" && q.open > 0) {
-    return q.asking ? `maestro · asking ${q.asking} of ${q.total}` : `maestro · ${plural(q.open, "question")}`;
+    return q.asking ? `maestro · asking ${q.asking} · ${q.open} open` : `maestro · ${plural(q.open, "question")}`;
   }
   if (play.status === "gate") return `maestro · ${state} review`;
   if (tone === "stopped") return "maestro · stopped";
@@ -89,7 +88,7 @@ export function playChrome(play: PlayState, q: QuestionCounts): PlayChrome {
   const ref = refString(play);
   const { state, tone } = chromeState(play, q);
   const stage = stageDef(play.stage).title;
-  const suffix = tone === "needs" ? " · needs you" : tone === "working" ? " · working" : "";
+  const suffix = tone === "needs" && state !== "needs you" ? " · needs you" : tone === "working" ? " · working" : "";
   return {
     ref,
     displayName: `${play.client} · ${play.id}`,
@@ -153,11 +152,11 @@ export function needsPerson(play: PlayState): boolean {
   return Boolean(play.attention) || ["waiting_human", "gate", "manual", "blocked"].includes(play.status);
 }
 
-/** A client workspace's token: "2 waiting · 5 plays", or "5 plays" when nothing waits. Retired plays don't count. */
-export function clientToken(plays: PlayState[]): string {
+/** A client workspace's token: "2 waiting · 5 plays", or "5 plays" when nothing waits. Retired plays don't count; a damaged one waits for a person, as in the inbox. */
+export function clientToken(plays: PlayState[], damaged: string[] = []): string {
   const live = plays.filter((p) => p.status !== "retired");
-  const waiting = live.filter(needsPerson).length;
-  const count = plural(live.length, "play");
+  const waiting = new Set([...live.filter(needsPerson).map(refString), ...damaged]).size;
+  const count = plural(new Set([...live.map(refString), ...damaged]).size, "play");
   return waiting ? `${waiting} waiting · ${count}` : count;
 }
 
