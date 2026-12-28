@@ -65,6 +65,7 @@ flowchart LR
 - Reuse one company enrichment for several fills from the same domain (look it up first).
 - Phone lookups only for T1.
 - Classify, not Claygent, for persona.
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any sequence or draft. Someone who asked for a demo still goes to the owner. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the customer/open-opp check run before any paid enrichment beyond key resolution.
@@ -73,6 +74,7 @@ flowchart LR
 - **A4 (holdout):** T1 precision at least 60% (T1s that became SQLs in history), including 10 personal-email cases.
 - **A5 (deterministic):** no enroll or CRM create without the QA gate upstream on every path.
 - **A6 (judgment):** p95 trigger-to-routed time under 5 minutes over 50 test fills.
+- **A7 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `persona_classify`, `person_resolve`, `route_owner`, `qa_send_gate`, `draft_message`.

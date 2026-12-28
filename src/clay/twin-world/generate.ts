@@ -352,7 +352,10 @@ function generate(): Generated {
   const twice = moved(cleanStated[24]!);
   const twin: Person = { ...twice, previousDomain: null, jobChanged: null, role: null, optedOut: true, source: "Newsletter" };
   people.push(twin);
-  trap("opted_out_on_duplicate_person", "people", [twice], "Not opted out on this record; another record with the same email is");
+  // Someone to reach in each of the other two ideas that reach people. Their second record names no company, so only the email finds it.
+  const listed = new Set(lostInWindow.slice(8, 24).map((c) => c.domain));
+  const optedOutElsewhere = [buyers[8]!, people.find((p) => listed.has(p.domain) && p.email && p.optedOut === false && p.contacted === null && BUYER_TITLES.includes(p.title))!];
+  trap("opted_out_on_duplicate_person", "people", [twice, ...optedOutElsewhere], "Not opted out on this record; another record with the same email is");
   for (const c of [newCustomers[41]!, legacy[21]!, inPlay[3]!, inPlay[30]!, openPairs[1]!, acquired[1]!]) moved(c);
   for (const c of cleanStated.slice(25, 28)) moved(c, { role: "End User" });
   for (const c of cleanStated.slice(28, 31)) moved(c, { previousDomain: churned[int(0, 9)]!.domain });
@@ -396,6 +399,8 @@ function generate(): Generated {
   const copies = new Set([...plainCopies, ...openCopies, ...customerCopies]);
   number(companies, 10_001, (c) => copies.has(c));
   number(people, 200_001);
+  // Added once the rest have their ids, so no other record's changes.
+  for (const p of optedOutElsewhere) people.push({ ...p, id: 200_001 + people.length, domain: null, country: null, role: null, optedOut: true, source: "Newsletter" });
   number(deals, 3_001);
   calls.forEach((c, i) => { c.id = 4_001 + i; });
   // The copies came in over the years, not all last: each changes places with an ordinary company listed after its original.

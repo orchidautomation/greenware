@@ -522,6 +522,13 @@ export const DraftSend = z.object({
 });
 export type DraftSend = z.infer<typeof DraftSend>;
 
+/** Which opt-out fields on people and which email lists a draft reads. `problem`: Clay has no such field, it isn't yes-or-no, or Clay's fields couldn't be read. */
+const OptOutUse = z.object({
+  fields: z.array(z.object({ id: z.string(), name: z.string().optional(), problem: z.enum(["missing", "type", "unread"]).optional() })),
+  lists: z.array(z.string()),
+});
+export type OptOutUse = z.infer<typeof OptOutUse>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -557,6 +564,10 @@ export const SnapshotRecord = z.object({
   suppressionHashes: z.record(z.string(), z.string()).optional(),
   /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
   repsHash: z.string().optional(),
+  /** The opt-out fields and lists the draft reads as tested, and as it goes live with golive.md's edits (ORCHID-792). */
+  optOuts: z.object({ tested: OptOutUse, live: OptOutUse }).optional(),
+  /** Audiences the plan leaves people out by that no step or trigger going live is set to. */
+  unusedSuppressions: z.array(z.string()).optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
   /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */

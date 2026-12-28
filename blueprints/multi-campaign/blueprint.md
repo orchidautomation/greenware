@@ -59,6 +59,7 @@ flowchart LR
 - The email waterfall is the biggest cost: suppression first, fill only if missing.
 - Company enrichment reuses existing data.
 - Classify is cheap; a Claygent only in the catch-all branch.
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before each enroll, after the email waterfall. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the cooldown run before the email waterfall.
@@ -66,6 +67,7 @@ flowchart LR
 - **A3 (holdout):** bucket accuracy at least 90% on 100 hand-labeled prospects.
 - **A4 (deterministic):** each branch is exercised at least once in testing.
 - **A5 (judgment):** bounce rate under 2% on the first 200 sends.
+- **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `persona_classify`, `email_waterfall`, `qa_send_gate`, `draft_message`.
