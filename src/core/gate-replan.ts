@@ -49,9 +49,9 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
   const ref = refString(play);
   if (play.stage === "gate_a") {
-    // Spec writes contract.json (segment.json for a segment): without it no stage has planned this play, so there's nothing a version made stale
+    // Spec writes contract.json (segment.json for a segment, search.json for a search): without it no stage has planned this play, so there's nothing a version made stale
     // (the same test next.ts applies before naming missing gold data). Approval still refuses it on its own terms.
-    if (!existsSync(join(playDir(f, play), play.deliverable === "segment" ? "segment.json" : "contract.json"))) return null;
+    if (!existsSync(join(playDir(f, play), play.deliverable === "segment" ? "segment.json" : play.deliverable === "one_off_search" ? "search.json" : "contract.json"))) return null;
     const problem = gateAArtifactProblem(f, play, play);
     if (!problem) return null;
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };

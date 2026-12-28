@@ -20,6 +20,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { SegmentContract } from "../src/core/schemas.ts";
 import { checkSegmentCount, saveSegment, validateSegmentContract } from "../src/core/segments.ts";
 import { parseGolden, setStandard } from "../src/core/standards.ts";
+import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
@@ -192,6 +193,21 @@ test("a list in the segment's filter is refused once per condition, and names no
   expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", command: expect.stringContaining("gw reject") });
   decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "write one condition per value, or use ContainAny" });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "ready" });
+});
+
+test("a placeholder in the segment is refused by Spec and at Gate A, which say what it is, and nothing reaches Clay", () => {
+  const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "domain", dataPath: ["domain"], operator: "NotEqual", value: "[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]" }] };
+  writeJson(join(dir, "segment.json"), { ...contract, filter });
+  const said = 'segment.json holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself';
+  expect(validateStage("spec", dir, t.f.config, "acme/approved-companies", "segment").join("\n")).toContain(said);
+  // As a gw that let one through left it: counted, and waiting at Gate A.
+  writeJson(join(dir, "segment-count.json"), {});
+  gate();
+  const refused = () => decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(refused).toThrow(said);
+  expect(refused).toThrow("gw reject acme/approved-companies --gate A --comment 'write each value itself where a placeholder stands now'");
+  expect(readLedger(t.f, "acme").calls.filter((e) => e.args.includes("create"))).toEqual([]);
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", to: "spec", command: expect.stringContaining("gw reject") });
 });
 
 test("a DSL/AST count or sample mismatch fails the count, and blocks the Gate A save before anything is listed or created", () => {

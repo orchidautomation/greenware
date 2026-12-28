@@ -141,7 +141,9 @@ export interface RecipeLive {
 
 function liveAudience(recipe: AudienceRecipe, facts: WorkspaceFacts | null): WorkspaceAudience | null | undefined {
   if (!facts?.audiencesAvailable) return undefined; // unknown: no inventory, or no Audiences on this plan
-  return (facts.audiences[recipe.entityType] ?? []).find((a) => a.id === recipe.audienceId) ?? null;
+  const list = facts.audiences[recipe.entityType];
+  if (!list) return undefined; // Clay didn't give this list
+  return list.find((a) => a.id === recipe.audienceId) ?? null;
 }
 
 export function recipeLive(recipe: AudienceRecipe, facts: WorkspaceFacts | null): RecipeLive {

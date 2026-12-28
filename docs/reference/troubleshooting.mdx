@@ -424,7 +424,7 @@ The play's research was done on another machine. Its committed files count the o
 
 ### 'holds "[hidden-by-greenware: …]"' in a plan file
 
-A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
+A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing; for a segment (`segment.json`) or a search (`search.json`), the message has the command. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
 
 ### "compares … with a list under …" in `prereqs.json` or `segment.json`
 
@@ -617,6 +617,8 @@ Pausing or resuming a trigger is a person's decision, like publishing. Greenware
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
+
+`Couldn't read <client>'s saved company audiences, so workspace.json stays as it was` (or `people audiences`) means that Clay answered, but not for that list. The file on this machine isn't changed, so no filter in it is lost. Run `gw client refresh <client>` again.
 
 ### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
 

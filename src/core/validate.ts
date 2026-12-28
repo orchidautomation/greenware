@@ -1048,7 +1048,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 /** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
-const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] as const;
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "segment.json", "search.json"] as const;
 
 /** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
 export function markedPlanErrors(dir: string): string[] {
