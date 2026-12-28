@@ -20,7 +20,7 @@ import { quoted } from "./printable.ts";
 import { visible } from "./reasons.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { playSnapshot } from "./snapshot.ts";
-import { namedLists, planSuppressionHashes, suppressionListDrift, suppressionLists } from "./suppression.ts";
+import { listProblems, namedLists, planSuppressionHashes, suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * The one check that nothing starts on an old opt-out list (ORCHID-762). Everything in gw that starts a workflow by
@@ -201,7 +201,10 @@ export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: L
     ...(complete ? uncheckedNow(f, play.client, snap!) : held ? shown : saved && !undated.length ? [NO_RECORD] : []),
     ...(complete && now === null && saved ? ["which version of it is live couldn't be read, so nobody can tell which opt-out lists it holds"] : []),
   ];
-  const old = suppressionListDrift(f, play, hashes);
+  // A damaged list is no newer one: nobody can tell.
+  const broken = listProblems(f, play.client).filter((x) => hashes[x.name] !== undefined);
+  unsure.push(...broken.map((x) => `whether it holds the current list can't be told: ${x.text}`));
+  const old = suppressionListDrift(f, play, hashes).filter((x) => !broken.some((y) => y.name === x));
   const version = now ? versionOf(now.versions) : now === undefined ? recorded : null;
   if (!version || !(undated.length || unsure.length)) return { old, undated, unsure };
   const all = savedLists(f, play.client);

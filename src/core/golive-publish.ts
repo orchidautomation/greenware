@@ -181,10 +181,10 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
  * never find it switched to live. Null when nothing the edits name still holds its go-live value, else why not. A step
  * somebody deleted, or set to a third value, since then has nothing to put back: Build's checks name what it must hold.
  */
-export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[], restoresTested?: true): string | null {
+export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[]): string | null {
   const journal = goLiveJournal(f, play, review);
   if (!journal) return null;
-  const { read, write } = engineCall(f, play, restoresTested);
+  const { read, write } = engineCall(f, play, true);
   const wf = snap.workflowId;
   const draft = readDraft(read, wf);
   if (typeof draft === "string") return draft;
