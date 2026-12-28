@@ -102,12 +102,13 @@ function functionSent(f: Factory, play: PlayState): boolean {
 }
 
 type Stopped = { ok: false; error: string; draft?: unknown; backToGateB?: true };
+type Seen = { seen?: PlayState["publishSeen"] };
 
 /**
  * A stop at Publish, with the way on that works when the workflow was deleted, or is live without this play having
  * recorded it. `passes`: what stopped it passes with time, so Publish runs again by itself and nothing is read here.
  */
-export function withWayOn<R extends { ok: true } | Stopped>(f: Factory, play: PlayState, r: R, passes: () => boolean): R {
+export function withWayOn<R extends { ok: true } | Stopped>(f: Factory, play: PlayState, r: R, passes: () => boolean): R & Seen {
   const snap = shownSnapshot(f, play);
   if (functionSent(f, play)) return r;
   if (r.ok || r.draft || r.backToGateB || !snap || play.deliverable === "one_off_search" || settledSaid().some((x) => r.error.includes(x)) || passes()) return r;
@@ -115,7 +116,10 @@ export function withWayOn<R extends { ok: true } | Stopped>(f: Factory, play: Pl
     appendEvent(f, play, "note", { message: `Publish stopped: ${r.error}` }, "publish");
     return { ...r, error };
   };
-  if (isDeleted(f, play, snap.workflowId, "publish") === true) return say(deletedInClay(play, snap.workflowId));
+  if (isDeleted(f, play, snap.workflowId, "publish") === true) {
+    const gone: Seen = { seen: { live: null, requests: {}, sent: earlierPublishes(f, play).count, gone: true } }; // nothing sent for it can go live any more
+    return { ...say(deletedInClay(play, snap.workflowId)), ...gone };
+  }
   const now = liveSnapshot(f, play, snap.workflowId, "publish");
   // What already says to unpublish it and to retry is the way on.
   if (liveSaid().some((x) => r.error.includes(x)) || "unread" in now || !now.snapshotId || (/unpublish/i.test(r.error) && !/gw re(open|ject)|[Rr]eopen(s|ing)? Gate/.test(r.error))) return r;

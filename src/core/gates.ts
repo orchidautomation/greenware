@@ -14,7 +14,7 @@ import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEve
 import { noteApprovedList, repsReadBack, repsRuling, takeOffNeeded } from "./play-reps.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
-import { refusedDraft } from "./publish-refusal.ts";
+import { earlierPublishes, refusedDraft } from "./publish-refusal.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { type AcceptedByYes, Approval, Contract, Covered, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -59,6 +59,7 @@ import { fitsNow, isReady, listChanged, type ReadyFlag, readyFlag, readyReason }
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive, publishProblem } from "./live-lists.ts";
+import { saysGo } from "./earlier-publish.ts";
 import { leftByConversion } from "./conversion.ts";
 import { leftByPublish, LIVE_ITSELF, liveAtGateB, liveWaysOn } from "./live-version.ts";
 import { isDeleted } from "./way-on.ts";
@@ -3174,7 +3175,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
-    setStatus(f, moved, "ready", `Gate ${d.gate} approved${precedentNote}`);
+    // Approving Gate B is the person's word to publish; one a kill left unapplied is only carried out.
+    setStatus(f, { ...moved, ...(d.recorded ? {} : saysGo(moved)) }, "ready", `Gate ${d.gate} approved${precedentNote}`);
   }
   return answered();
 }
@@ -3376,12 +3378,13 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const sent = state.status === "done" ? null : publishSent(f, state);
   const asNew = changeCommand(f, { ...state, status: "done" }, words, { typed: d.vouched?.typed });
   if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
+  const requests: NonNullable<PlayState["publishSeen"]>["requests"] = {};
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
   if (state.status !== "done" && state.stage === "publish" && buildsFunction(state.deliverable)) {
     const converted = leftByConversion(f, state) ?? (sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through", todo: `To have Clay checked: gw retry ${refString(ref)}` } : null);
     if (converted) throw new FactoryError(`${refString(ref)} may already be published: ${converted.what}. ${converted.todo}.${"again" in converted ? " Then run this again." : ` ${toChange(asNew)}`}`);
   }
-  const left = state.status === "done" ? null : leftByPublish(f, state);
+  const left = state.status === "done" ? null : leftByPublish(f, state, requests);
   if (left) {
     const code = lookFirst(f, state)?.code; // a bare retry is refused until they say that they looked
     throw new FactoryError(
@@ -3454,7 +3457,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count, ...(builtGone ? { gone: true as const } : {}) } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /**

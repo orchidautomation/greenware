@@ -12,6 +12,7 @@ import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { forReader } from "../src/cli/next-words.ts";
+import { goesOnByItself } from "../src/core/wait-out.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { capReasons, changedSinceRefused, draftRefusal, earlierPublishes, refusedDraft } from "../src/core/publish-refusal.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
@@ -156,13 +157,13 @@ describe("any other failure stays at Publish, and gw retry publishes once", () =
       await approved();
       injectFault(t.f.root, fault);
       const stopped = await step();
-      const waits = what === "the network";
-      expect(stopped).toMatchObject({ ...(waits ? WAITS : { stage: "publish", status: "blocked" }), buildLoops: 0 });
-      if (!waits) {
-        expect(stopped.statusMessage).toContain(fault.message!);
-        expect(stopped.statusMessage).toContain("Clay shows no published version");
-        expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01");
-      }
+      expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+      expect(stopped.statusMessage).toContain(fault.message!);
+      expect(stopped.statusMessage).toContain("Clay shows no published version");
+      // Nobody knows whether Clay got the one that was lost on the way, so gw doesn't send another by itself.
+      const lost = what === "the network";
+      expect(nextStep(t.f, stopped)).toMatchObject(lost ? { action: "resolve_call", needsHuman: true } : { command: "gw retry acme/p-01" });
+      expect(goesOnByItself(t.f, stopped, Date.now() + 86_400_000)).toBe(false);
       expect(loadApproval(t.f, ref, "B")!.decision).toBe("approved");
       expect(feedback()).toEqual([]);
       expect((await retry()).stage).toBe("document");
@@ -189,7 +190,6 @@ const retry = () => {
   return step();
 };
 /** An unclear answer from Clay passes with time, so the play waits and reads the workflow before it publishes again. */
-const WAITS = { stage: "publish", status: "ready", wait: { source: "clay" } };
 const showsLive = (id: string | null) => answer((args) => (is(args, "workflows get") ? { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: id }) } : undefined));
 const realGet = (args: string[]) => realExec.call(new ClayTwin(t.f.root), args, t.f.root, undefined as never)!.stdout;
 
@@ -256,7 +256,7 @@ describe("a publish that lands after Clay refused a later one", () => {
   async function lostThenRefused() {
     await approved();
     injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
-    expect(await step()).toMatchObject(WAITS);
+    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
     injectFault(t.f.root, REFUSED);
     later(600);
     return retry();
@@ -334,7 +334,7 @@ describe("a publish that lands after Clay refused a later one", () => {
       if (is(args, "workflows publish")) flags.push(args.includes("--no-launch-sequences")), sent++;
       if (sent < 2 && is(args, "workflows get")) return { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: null }) };
     });
-    expect(await step()).toMatchObject(WAITS);
+    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
     const first = JSON.parse(realGet(["workflows", "get", wf()])).publishedSnapshotId;
     expect((await retry()).stage).toBe("document");
     expect(publishes()).toEqual([81, 0]);

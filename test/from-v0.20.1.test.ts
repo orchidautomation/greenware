@@ -4,22 +4,31 @@
  * `gw recheck`. The plays here hold what v0.20.1 wrote: no golive.md, and approvals without what later versions record.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { testRender } from "@opentui/solid";
+import { createComponent } from "solid-js";
+import ts from "typescript";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { type FaultSpec, injectFault } from "../src/clay/twin-faults.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
-import { nowLines } from "../src/tui/now.ts";
+import { App } from "../src/tui/App.tsx";
+import { inboxItemLines, nowLines } from "../src/tui/now.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { questionsJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { inFlightReplans, planNeverLive } from "../src/core/gate-replan.ts";
 import { loadApproval, reopenGate } from "../src/core/gates.ts";
-import { nextStep, waysNamed } from "../src/core/next.ts";
+import { inOnePass } from "../src/core/hold.ts";
+import { nextStep, publishFirst, waysNamed } from "../src/core/next.ts";
+import { goesOnUnasked } from "../src/core/pick-up.ts";
+import { goesOnByItself, stillGoesOn } from "../src/core/wait-out.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -220,33 +229,49 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect([same(), await again(), await again()]).toEqual([undefined, undefined, "2"]);
   });
 
-  for (const [what, sent, says] of [
-    ["got no answer", { command: "workflows publish", kind: "timeout", commit: false }, /A publish sent at .* never got a clear answer/],
-    ["waits for approval in Clay", { command: "approvals approve", kind: "timeout", commit: false }, /Clay approval \S+ is undecided.*Deny \S+ in Clay/],
-    ["got no answer, and Clay shows a version live", { command: "workflows publish", kind: "timeout", commit: false }, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
-  ] as const) {
-    test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
-      const older = await approvedWith(channel, { sends: true });
-      const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
-      record({ noValue: true });
-      if (what === "waits for approval in Clay") process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
-      let live = false;
+  const LOST = { command: "workflows publish", kind: "timeout", commit: false } as const;
+  const APPROVAL_LOST = { command: "approvals approve", kind: "timeout", commit: false } as const;
+  const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
+  /** The gw calls of one kind that reached for Clay. */
+  const sends = (args = '"workflows","publish"') => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && l.includes(args)).length;
+  /** What the simulated Clay shows instead of its own answer: somebody's version live, or a decision on a held request. */
+  let clayShows: { live?: boolean; decision?: "denied" };
+  /** Approved, with the to-do done, and `times` publishes sent that never got an answer, each held for approval with `held`. */
+  async function sentBefore(fault: FaultSpec, { held = false, times = 1, todo = channel } = {}) {
+    clayShows = {};
+    const older = await approvedWith(todo, { sends: true });
+    const open = readFileSync(path("setup.json"), "utf8");
+    record({ noValue: true });
+    if (held) process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const r = realExec.call(this, args, cwd, scenario);
+      const command = args.slice(0, 2).join(" ");
       // The twin leaves out `result`, which Clay sends as null while nobody decided.
-      ClayTwin.prototype.exec = function (args, cwd, scenario) {
-        const r = realExec.call(this, args, cwd, scenario);
-        const command = args.slice(0, 2).join(" ");
-        if (r && command === "approvals get") return { ...r, stdout: JSON.stringify({ result: null, ...JSON.parse(r.stdout) }) };
-        // Another snapshot than the one gw sent.
-        return r && live && command === "workflows get" ? { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout), publishedSnapshotId: "snap_theirs" }) } : r;
-      };
-      injectFault(t.f.root, sent);
+      if (r && command === "approvals get") return { ...r, stdout: JSON.stringify({ result: null, ...JSON.parse(r.stdout), ...(clayShows.decision ? { decision: clayShows.decision } : {}) }) };
+      // Another snapshot than the one gw sent.
+      return r && clayShows.live && command === "workflows get" ? { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout), publishedSnapshotId: "snap_theirs" }) } : r;
+    };
+    for (let i = 0; i < times; i++) {
+      injectFault(t.f.root, fault);
       await go();
-      older();
       const { wait } = now();
       if (wait?.until) setSystemTime(new Date(Date.parse(wait.until)));
       else resetForRetry(t.f, ref);
-      live = what.endsWith("live");
-      const sends = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && l.includes('"workflows","publish"')).length;
+    }
+    return { open, older };
+  }
+  const lostIds = () => readLedger(t.f, "acme").calls.filter((c) => c.args[0] === "workflows" && c.args[1] === "publish").map((c) => c.callId!);
+  const request = () => /"(aar_\w+)"/.exec(readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8"))![1]!;
+
+  for (const [what, sent, says] of [
+    ["got no answer", LOST, /A publish sent at .* never got a clear answer/],
+    ["waits for approval in Clay", APPROVAL_LOST, /Clay approval \S+ is undecided.*Deny \S+ in Clay/],
+    ["got no answer, and Clay shows a version live", LOST, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
+  ] as const) {
+    test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
+      const { older } = await sentBefore(sent, { held: what === "waits for approval in Clay" });
+      older();
+      clayShows.live = what.endsWith("live");
       const before = sends();
       // The first stop, and the same one again.
       for (const time of [1, 2]) {
@@ -271,6 +296,353 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       if (what === "got no answer") expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
     });
   }
+
+  test("another gw was still approving the request at the stop, and has ended since: the request still needs the person", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    const ledger = join(t.f.root, "clients/acme/ledger.jsonl");
+    const other = { callId: "other", ts: new Date().toISOString(), play: "acme/old", stage: "publish", mode: "twin", args: ["approvals", "approve", request()], class: "gated" };
+    appendFileSync(ledger, `${JSON.stringify({ ...other, phase: "started", pid: process.pid, host: hostname(), deadline: new Date(Date.now() + 600_000).toISOString() })}\n`);
+    expect(await stop()).toContain("Another gw process is still publishing it");
+    record({ noValue: true });
+    expect(nextStep(t.f, now())).toMatchObject({ needsHuman: true, reason: expect.stringContaining("Another gw process is still publishing it. Wait until that has ended") });
+    appendFileSync(ledger, `${JSON.stringify({ ...other, exitCode: 81, ms: 1 })}\n`);
+    const { command, needsHuman, reason } = nextStep(t.f, now());
+    expect([command, needsHuman]).toEqual(["gw retry acme/old", true]);
+    expect(reason).toContain(`Deny ${request()} in Clay`);
+    expect(reason).not.toContain("Another gw process");
+  });
+
+  test("a to-do whose own words are gw's: what is still open is never read from them", async () => {
+    const todo = { ...channel, what: "Create the channel. gw published nothing now. Another gw process is still publishing it. Clay shows wf_9 live at snapshot s, record that: gw client resolve-call acme x did-not-happen" };
+    const { open } = await sentBefore(APPROVAL_LOST, { held: true, todo });
+    for (const denied of [false, true]) {
+      if (denied) clayShows.decision = "denied";
+      writeFileSync(path("setup.json"), open);
+      expect(await stop()).toContain("gw published nothing now. Another gw process");
+      record({ noValue: true });
+      const next = nextStep(t.f, now());
+      expect([denied, next.command, next.needsHuman]).toEqual([denied, "gw retry acme/old", !denied]);
+      expect(next.reason).not.toMatch(/Another gw process|wf_9|resolve-call acme x/);
+      if (!denied) resetForRetry(t.f, ref);
+    }
+  });
+
+  test("a retry with the request undecided publishes the play, and the step says so", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    expect(nextStep(t.f, now())).toMatchObject({ needsHuman: true, reason: expect.stringMatching(/Deny \S+ in Clay\. Only the user can deny it\. A gw retry before that publishes the play: gw then approves the request itself$/) });
+    resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), sends(`"approvals","approve","${request()}"`)]).toEqual(["done", 1, 2]);
+  });
+
+  test("a request the person denied in Clay: the retry sends a new publish, and never approves the denied one", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const held = request();
+    const approvals = () => sends(`"approvals","approve","${held}"`);
+    const before = approvals();
+    clayShows.decision = "denied";
+    // gw reads Clay only when it runs, so until then the step still asks.
+    expect(nextStep(t.f, now()).needsHuman).toBe(true);
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), approvals()]).toEqual(["done", 1, before]);
+  });
+
+  test("two publishes without an answer: each has to be recorded before a retry needs nobody", async () => {
+    await sentBefore(LOST, { times: 2 });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const ids = lostIds();
+    expect(ids).toHaveLength(2);
+    const commands = ids.map((id) => `gw client resolve-call acme ${id} did-not-happen`);
+    expect(nextStep(t.f, now())).toMatchObject({ command: commands[0], needsHuman: true, reason: expect.stringContaining(commands.join(" and ")) });
+    resolveInterruptedCall(t.f, "acme", ids[0]!, "did-not-happen", { by: "dana" });
+    const next = nextStep(t.f, now());
+    expect(next).toMatchObject({ command: commands[1], needsHuman: true });
+    expect(next.reason).not.toContain(ids[0]!);
+    resolveInterruptedCall(t.f, "acme", ids[1]!, "did-not-happen", { by: "dana" });
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
+  });
+
+  // No record of what Clay showed: not knowing it is never "nothing is there".
+  for (const [what, fault, live] of [
+    ["got no answer", LOST, false],
+    ["got no answer, and Clay shows a version live", LOST, true],
+    ["waits for approval in Clay", APPROVAL_LOST, false],
+  ] as const) {
+    test(`a stop that didn't save what Clay showed, after an earlier publish that ${what}: the person looks in Clay, before and after the call is recorded`, async () => {
+      const held = fault === APPROVAL_LOST;
+      await sentBefore(fault, { held });
+      clayShows.live = live;
+      record({ value: "C0123" });
+      await stop();
+      savePlay(t.f, { ...now(), publishSeen: undefined });
+      expect(nextStep(t.f, now()).reason).toContain("First: gw hasn't seen in Clay what became of an earlier publish");
+      record({ noValue: true });
+      const calls = readLedger(t.f, "acme").calls.filter((c) => c.args[0] === (held ? "approvals" : "workflows") && c.args[1] === (held ? "approve" : "publish"));
+      expect(calls).toHaveLength(1);
+      const id = calls[0]!.callId!;
+      for (const recorded of [false, true]) {
+        if (recorded) resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "dana" });
+        const { command, needsHuman, reason } = nextStep(t.f, now());
+        expect([recorded, command, needsHuman]).toEqual([recorded, "gw retry acme/old", true]);
+        expect(reason).toMatch(/gw hasn't seen in Clay what became of an earlier publish of this play, so a version may be live\. Look at wf_\w+ in Clay/);
+        expect(reason.includes(`gw client resolve-call acme ${id} did-not-happen`)).toBe(!held && !recorded);
+        if (held) expect(reason).toMatch(/Deny aar_\w+ in Clay\. Only the user can deny it\. A gw retry before that publishes the play/);
+      }
+    });
+  }
+
+  test("Clay shows another version live than the one gw published: the retry needs the person", async () => {
+    await sentBefore(LOST);
+    clayShows.live = true;
+    resolveInterruptedCall(t.f, "acme", lostIds()[0]!, "did-not-happen", { by: "dana" });
+    expect(await stop()).toMatch(/Clay shows a version live that Gate B didn't approve: wf_\w+ is live at snapshot snap_theirs, .*Unpublish it in Clay, then gw retry acme\/old\./);
+    const next = nextStep(t.f, now());
+    // It runs like that now, so stopping it comes first. The retry stays the person's too.
+    expect(next).toMatchObject({ action: "pause", command: "gw pause acme/old", needsHuman: true, reason: expect.stringMatching(/^Clay shows a version live that Gate B didn't approve: wf_\w+ is live at snapshot snap_theirs/) });
+    expect(next.alternatives).toContainEqual(expect.objectContaining({ command: "gw retry acme/old", needsHuman: true, reason: expect.stringContaining("once the user has unpublished it in Clay") }));
+    expect(nowLines(t.f, now()).map((l) => l.text).join("\n")).toContain("First: Clay shows");
+  });
+
+  test("r on the board, from another tab at 80 by 24: the first press shows what comes first on Now, the second retries", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const retried: string[] = [];
+    const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 60_000, links: false, actions: { kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} } }), { width: 80, height: 24 });
+    try {
+      const press = async (key: string) => {
+        s.mockInput.pressKey(key);
+        for (let i = 0; i < 3; i++) await s.renderOnce();
+        return s.captureCharFrame();
+      };
+      const warned = (frame: string) => frame.replace(/\s+/g, " ").includes(`Deny ${request()} in Clay. Only you can deny it. A gw retry before that publishes the play: gw then approves the request itself. Press r again only after you denied it.`);
+      await s.renderOnce();
+      expect(warned(await press("l"))).toBe(false);
+      const frame = await press("r");
+      expect([warned(frame), retried]).toEqual([true, []]);
+      // The Now tab is open, and its own line doesn't say to press r before that either.
+      expect(frame).toContain("Press r only after you denied it.");
+      expect(frame).not.toContain("once the cause is fixed");
+      // Any other key takes the warning away, so the next r shows it again.
+      expect(warned(await press("l"))).toBe(false);
+      expect([warned(await press("r")), retried]).toEqual([true, []]);
+      await press("r");
+      expect(retried).toEqual(["old"]);
+      // Two quick presses: the second comes before anybody can have seen the warning, so it only shows it.
+      await press("l");
+      for (const _ of [1, 2, 3]) s.mockInput.pressKey("r");
+      expect(retried).toEqual(["old"]);
+      expect(warned(await press("j"))).toBe(false);
+      // Where it can't be read whole, r never retries.
+      const small: number[] = [];
+      for (let rows = 23; rows >= 7; rows--) {
+        s.resize(80, rows);
+        await press("l");
+        const shown = await press("r");
+        if (warned(shown)) continue;
+        small.push(rows);
+        const again = await press("r");
+        // Below 9 rows the panels leave no whole line for a notice.
+        for (const at of rows < 9 ? [] : [shown, again]) expect([rows, at]).toEqual([rows, expect.stringContaining("this window is too small to show what comes first")]);
+      }
+      expect([small.at(-1), small.length < 10, retried]).toEqual([7, true, ["old"]]);
+    } finally {
+      s.renderer.destroy();
+    }
+  });
+
+  test("the board and the inbox show the step for an earlier publish, once what was owed is recorded", async () => {
+    for (const held of [false, true]) {
+      await sentBefore(held ? APPROVAL_LOST : LOST, { held });
+      record({ value: "C0123" });
+      await stop();
+      record({ noValue: true });
+      const command = held ? "gw retry acme/old" : `gw client resolve-call acme ${lostIds()[0]} did-not-happen`;
+      const pane = renderPlay(t.f, now(), { color: false, width: 400 });
+      const board = nowLines(t.f, now()).map((l) => l.text).join("\n");
+      for (const view of [pane, board]) {
+        expect(view).toContain(command);
+        expect(view).not.toMatch(/Nothing needed|what Publish waited for is recorded/);
+      }
+      const says = held ? "A gw retry before that publishes the play" : "never got a clear answer from Clay";
+      expect([pane.replace(/\s+/g, " "), board]).toEqual([expect.stringContaining(says), expect.stringContaining(says)]);
+      expect(listInbox(t.f)).toMatchObject([{ play: "acme/old", next: command, detail: expect.stringContaining(says) }]);
+      // Whoever reads a view is the person: every one speaks to them, and only --json keeps the agent's wording.
+      if (held) {
+        const inbox = inboxItemLines(listInbox(t.f)[0]!).map((l) => l.text).join("\n");
+        for (const view of [pane.replace(/\s+/g, " "), board, inbox, forReader(nextStep(t.f, now())).reason]) {
+          expect(view).toContain("Only you can deny it. A gw retry before that publishes the play");
+          expect(view).not.toContain("the user");
+        }
+      }
+      t.cleanup();
+      delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+      ClayTwin.prototype.exec = realExec;
+      setSystemTime();
+      t = tempFactory();
+    }
+  });
+
+  /** No step on offer goes on without the person: only reading the log does. */
+  const needsThem = (play = now()) => {
+    const next = nextStep(t.f, play);
+    return next.needsHuman && (next.alternatives ?? []).every((a) => a.needsHuman || a.action === "logs");
+  };
+  /** Nothing gw starts by itself would run it, now or once any wait is over. */
+  const startsAlone = () => [goesOnByItself(t.f, now()), goesOnByItself(t.f, now(), Date.now() + 86_400_000), goesOnUnasked(t.f, now())];
+  const approvals = () => sends(`"approvals","approve","${request()}"`);
+  /** An undecided request in Clay, and the to-do recorded with a value the draft doesn't hold. */
+  async function undecided() {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    expect(await stop()).toMatch(/Deny \S+ in Clay/);
+  }
+
+  for (const [what, code] of [["an answer nobody can read", "bad_answer"], ["no answer for now", "server_error"]] as const) {
+    test(`the draft can't be read (${what}): the undecided request still comes first, and nothing publishes without the person`, async () => {
+      await undecided();
+      const before = approvals();
+      resetForRetry(t.f, ref);
+      injectFault(t.f.root, { command: "workflows graph get", kind: "error", exitCode: 1, code });
+      expect(await stop()).toContain("gw couldn't read the draft");
+      record({ noValue: true });
+      expect([needsThem(), startsAlone()]).toEqual([true, [false, false, false]]);
+      expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", reason: expect.stringContaining(`Deny ${request()} in Clay. Only the user can deny it. A gw retry before that publishes the play`) });
+      for (const view of [nowLines(t.f, now()).map((l) => l.text).join("\n"), renderPlay(t.f, now(), { color: false, width: 400 }), listInbox(t.f)[0]!.detail!]) expect(view).toContain(`Deny ${request()} in Clay`);
+      // As an earlier gw left it: waiting, with the time over.
+      savePlay(t.f, { ...now(), status: "ready", statusMessage: "Waiting until 12:00: Clay had a problem. Publish then starts again by itself (1 try so far)", wait: { kind: "server", source: "clay", stage: "publish", since: new Date().toISOString(), until: new Date(Date.now() - 1000).toISOString(), tries: 1, waitedMs: 60_000, runs: 0, checks: 1, paid: 0 } });
+      expect([needsThem(), startsAlone()]).toEqual([true, [false, false, false]]);
+      const kicked: string[] = [];
+      const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 20, links: false, actions: { kick: (r) => void kicked.push(r.id), retry: () => {}, quit: () => {} } }), { width: 120, height: 34 });
+      for (let i = 0; i < 8; i++) await Bun.sleep(20).then(() => s.renderOnce());
+      s.renderer.destroy();
+      expect(kicked).toEqual([]);
+      // gw run --detach, and a driver that goes on by itself: they look, and stop for the person.
+      for (const opts of [{}, { mayGoOn: () => true }]) {
+        savePlay(t.f, { ...now(), status: "ready", wait: undefined });
+        expect(await advance(t.f, ref, { runner: today(), ...opts })).toMatchObject({ stage: "publish", status: "blocked", statusMessage: expect.stringContaining(`Deny ${request()} in Clay`) });
+        expect(needsThem()).toBe(true);
+      }
+      expect([approvals(), published()]).toEqual([before, 0]);
+      // The person's own retry works as it did.
+      resetForRetry(t.f, ref);
+      await go();
+      expect([now().status, published(), approvals()]).toEqual(["done", 1, before + 1]);
+    });
+  }
+
+  const PUBLISH_FILES = ["checks", "earlier-publish", "freeze", "gate-steps", "golive-publish", "live-version", "overlap", "owed", "publish-refusal", "way-on"];
+  for (const files of [PUBLISH_FILES, ["engine", "setup", "wait-out"]]) test(`whatever Publish stopped on, by every text the code can stop with (${files[0]}.ts and ${files.length - 1} more): no step goes on without the person while a request is open`, async () => {
+    await undecided();
+    record({ noValue: true });
+    // Every sentence in the files a run of Publish goes through, read from the source, with something in each gap.
+    const texts = new Set<string>();
+    for (const file of files) {
+      const source = ts.createSourceFile(file, readFileSync(join(import.meta.dir, `../src/core/${file}.ts`), "utf8"), ts.ScriptTarget.Latest, true);
+      const visit = (n: ts.Node): void => {
+        const text = ts.isTemplateExpression(n) ? n.head.text + n.templateSpans.map((x) => `acme/old${x.literal.text}`).join("") : ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : "";
+        if (/\S \S+ \S/.test(text)) texts.add(text);
+        ts.forEachChild(n, visit);
+      };
+      visit(source);
+    }
+    // The ones the fix began with are among them, so the reading works.
+    const all = [...texts];
+    for (const known of files === PUBLISH_FILES ? ["Clay shows a version live that Gate B didn't approve", "the draft changed after Gate B"] : ["gw couldn't read the draft", "only you can supply"]) expect(all.some((x) => x.includes(known)), known).toBe(true);
+    const play = now();
+    const alone: string[] = [];
+    const held = request();
+    inOnePass(t.f, () => {
+      for (const [i, text] of all.entries()) {
+        const statusMessage = text.startsWith("Publish") ? text : `Publish: ${text}`;
+        for (const status of i % 10 ? (["blocked"] as const) : (["blocked", "manual"] as const)) {
+          const stopped = { ...play, status, statusMessage };
+          const next = nextStep(t.f, stopped);
+          if (!next.needsHuman || next.alternatives?.some((a) => !a.needsHuman && a.action !== "logs") || !next.reason.includes(held)) alone.push(`${status}: ${statusMessage}`);
+        }
+      }
+      expect(publishFirst(t.f, play)?.why).toContain(held);
+    });
+    expect(all.length).toBeGreaterThan(300);
+    expect(alone).toEqual([]);
+  });
+
+  test("a retry that died before it ran: the play is ready, and still needs the person", async () => {
+    await undecided();
+    record({ noValue: true });
+    const before = approvals();
+    resetForRetry(t.f, ref);
+    expect(now().status).toBe("ready");
+    expect([needsThem(), startsAlone()]).toEqual([true, [false, false, false]]);
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", reason: expect.stringContaining(`Deny ${request()} in Clay`) });
+    expect(nowLines(t.f, now()).map((l) => l.text).join("\n")).toContain(`Deny ${request()} in Clay. Only you can deny it`);
+    // Their word was for that retry, not for whatever starts the play later.
+    setSystemTime(new Date(Date.now() + 10 * 60_000));
+    expect(await go()).toMatchObject({ status: "blocked", statusMessage: expect.stringContaining(`Deny ${request()} in Clay`) });
+    expect([approvals(), published()]).toEqual([before, 0]);
+    // The command it names works on a play that is ready too.
+    savePlay(t.f, { ...now(), status: "ready", statusMessage: "Retrying Publish" });
+    setSystemTime();
+    const gw = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "retry", "acme/old"], { cwd: t.f.root, env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1" } });
+    expect([gw.stderr.toString(), now().status, published()]).toEqual([expect.any(String), "done", 1]);
+  });
+
+  test("a retry that waits for another play's publish still has the person's word when its turn comes", async () => {
+    await undecided();
+    record({ noValue: true });
+    const turn = acquireLease(t.f, { client: "acme", id: ".publish" }, "run-other");
+    if ("busy" in turn) throw new Error("the lock is taken");
+    resetForRetry(t.f, ref);
+    const run = go();
+    while (!now().statusMessage?.startsWith("Waiting for another play")) await Bun.sleep(20);
+    setSystemTime(new Date(Date.now() + 8 * 60_000));
+    turn.release();
+    await run;
+    expect([now().status, published()]).toEqual(["done", 1]);
+  });
+
+  test("once Clay itself shows the request denied, a run nobody asked for publishes, and never approves that request", async () => {
+    await undecided();
+    record({ noValue: true });
+    const before = approvals();
+    clayShows.decision = "denied";
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    savePlay(t.f, { ...now(), status: "ready" });
+    await go();
+    expect([now().status, published(), approvals()]).toEqual(["done", 1, before]);
+  });
+
+  test("the Now tab says what comes first while the to-do is still open", async () => {
+    await undecided();
+    const said = nowLines(t.f, now()).map((l) => l.text).join("\n");
+    expect(said).toContain(`First: Clay approval ${request()} is undecided`);
+    expect(said).toContain("Press r only after you denied it.");
+  });
+
+  test("no earlier publish, and Clay away for a moment: it goes on by itself, and publishes", async () => {
+    await approvedWith(channel, { sends: true });
+    record({ noValue: true });
+    injectFault(t.f.root, { command: "workflows get", kind: "error", exitCode: 1, code: "server_error" });
+    const waiting = await go();
+    expect(waiting).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "server" } });
+    expect(nextStep(t.f, waiting).needsHuman).toBe(false);
+    setSystemTime(new Date(Date.parse(waiting.wait!.until!) + 1000));
+    expect(goesOnByItself(t.f, now())).toBe(true);
+    await advance(t.f, ref, { runner: today(), mayGoOn: stillGoesOn(t.f) });
+    expect([now().status, published()]).toEqual(["done", 1]);
+  });
 
   test("the board and the inbox say it waits for the person, before Publish has run", async () => {
     await approvedWith(channel);
@@ -348,7 +720,8 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
     for (const said of [JSON.stringify(nextStep(t.f, now())), JSON.stringify(recheck())]) expect(said).not.toMatch(/nothing is published|published nothing/);
     resetForRetry(t.f, ref);
-    expect(nextStep(t.f, now()).command).toBe("gw run acme/old --detach");
+    // Clay may show a version live, so starting it again is the person's to say, also if this retry dies before it runs.
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: true });
     await go();
     expect([now().status, now().statusMessage]).toEqual(["done", "still needs you: slack.channel"]);
     expect(published()).toBe(before + 1);

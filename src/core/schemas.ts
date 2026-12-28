@@ -317,6 +317,14 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /**
+   * What Clay showed when Publish last read it: the live version no play recorded, and each approval request. `sent`: how
+   * many publishes the ledger held then; with more now, it says nothing of the last. `gone`: the
+   * workflow was deleted, so nothing sent for it can go live. earlier-publish.ts reads it.
+   */
+  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])), sent: z.number().int().nonnegative().optional(), gone: z.literal(true).optional() }).optional(),
+  /** When a person last said go for Publish, until a run of it begins. */
+  publishGo: z.string().optional(),
   /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
   liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
   /** Publish came back to Gate B with this reason: said when the gate asks again, so a gw killed on the way there says it too. */

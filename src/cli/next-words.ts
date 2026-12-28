@@ -91,6 +91,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user says so, once they have looked in Clay; then gw retry records it/, ". Say so once you have looked in Clay; then gw retry records it"],
   [/, so the user pauses it first/, ", so pause it first"],
   [/^once the user has unpublished it in Clay, or put it right there: /, "once you have unpublished it in Clay, or put it right there: "],
+  [/\. Only the user can deny it\. A gw retry before that publishes the play/, ". Only you can deny it. A gw retry before that publishes the play"],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
   [/and a retry stops here again: the user reopens Gate B, and /, "and a retry stops here again: reopen Gate B, and "],
@@ -118,8 +119,8 @@ const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduc
 /** Gate B's opening line, which next.ts writes as a JSON string because Clay's own words are in it. */
 const OPENING = /^tell the user this before anything else, word for word: ("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*") Then /;
 
-/** Those words are shown as they are; only what next.ts says after them is reworded. */
-function reasonFor(reason: string): string {
+/** A step's reason as the person reads it, for a view that shows it without the step. Clay's own words are shown as they are; only what next.ts says after them is reworded. */
+export function reasonFor(reason: string): string {
   const opening = OPENING.exec(reason);
   return opening ? `${JSON.parse(opening[1]!) as string} Then: ${reword(reason.slice(opening[0].length), REASONS)}` : reword(reason, REASONS);
 }

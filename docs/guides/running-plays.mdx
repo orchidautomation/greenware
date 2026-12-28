@@ -2201,6 +2201,7 @@ A publish can time out and still go live later, with the draft as it is by then.
 - `gw retry` may publish again, but only while the draft is exactly the one you approved. That can't double anything: Clay keeps the live version when an unchanged draft is published again, and Greenware never launches sequences.
 - Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has. A read that fails on the way doesn't lose that refusal.
 - `gw stop` says which publish may still go live, so you can deny or check it.
+- Nothing starts Publish without you: not the open board, a wait that is over, `gw run`, nor Greenware's own second try. The play stops, whatever else went wrong, and its next step says what Clay holds. `gw run` only looks: it records a version that is live as you approved it, or stops again. It ends when Clay shows that nothing is open, or when you have looked and run `gw retry`. A `gw retry` stands for the run it starts, so one that was cut off before Publish began is asked for again.
 
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
 
@@ -2484,7 +2485,7 @@ next: gw wait acme/lookalikes-01   # still running
 | Another test call of the same play holds the spending lock | The same | The same |
 | Your Claude usage limit is reached | Until a minute after it resets | After 4 agent runs, or when it resets more than 8 days away |
 
-An agent run costs, so an outage uses up as few as possible. Before Greenware starts the agent again, it looks whether the service is back: it asks Clay who it is, opens a connection to Claude, or asks Claude Code whether you are signed in. None of these uses credits or a model. While the answer is no, no agent starts, and it looks again after 2, 5, 10 and 20 minutes, then every 30, for up to 4 hours. Greenware's own steps cost no agent run either (its checks after an agent has finished, and Publish), so they are tried again after 1, 2, 5, 10 and 20 minutes, then every 30, also for up to 4 hours. Behind a proxy, or with Claude through Bedrock or Vertex, it can't look at the connection first and starts the agent.
+An agent run costs, so an outage uses up as few as possible. Before Greenware starts the agent again, it looks whether the service is back: it asks Clay who it is, opens a connection to Claude, or asks Claude Code whether you are signed in. None of these uses credits or a model. While the answer is no, no agent starts, and it looks again after 2, 5, 10 and 20 minutes, then every 30, for up to 4 hours. Greenware's own steps cost no agent run either (its checks after an agent has finished, and Publish, unless [an earlier publish may still go live](#a-publish-without-an-answer)), so they are tried again after 1, 2, 5, 10 and 20 minutes, then every 30, also for up to 4 hours. Behind a proxy, or with Claude through Bedrock or Vertex, it can't look at the connection first and starts the agent.
 
 When the wait ends, Greenware reads `factory.yaml` and the client's settings again, so a credit limit you lowered meanwhile holds. If it can't read them, the play stops and names the file. Plays that waited for the same usage limit go on one at a time, 2 minutes apart.
 
@@ -2500,7 +2501,7 @@ While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <cli
 
 ### When the run itself died
 
-After a reboot, a crash or a killed job, a play still says `running` with nothing behind it. The next `gw run` (from cron, say) or the open board goes on with it, once. If it dies again in the same stage, it stops as `blocked`:
+A run that died while it published [needs you](#a-publish-without-an-answer) before it goes on. For any other: after a reboot, a crash or a killed job, a play still says `running` with nothing behind it. The next `gw run` (from cron, say) or the open board goes on with it, once. If it dies again in the same stage, it stops as `blocked`:
 
 ```txt
 Build was cut off 2 times without finishing, so it isn't started again by itself: …. gw logs acme/lookalikes-01 has what it was doing; then gw retry acme/lookalikes-01
@@ -2762,7 +2763,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.
   - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **The cursor stays on the play or question you chose** when the list changes under it. If that row was decided somewhere else, keys do nothing until you move with `j` or `k`. Approving is bound to the review you opened: if a file changed meanwhile, nothing is approved and the board names the file.
-- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, or one whose run stopped partway, `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
+- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, or one whose run stopped partway (when an earlier publish could still go live, the first `r` opens Now and says what to settle, and a second `r` retries), `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
 
 **Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
 

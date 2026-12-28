@@ -12,6 +12,7 @@ import { type LedgerCall, type LedgerStart, resolveCallCommand, unanswered } fro
 import { ledgerSince, markLedger } from "./ledger-mark.ts";
 import { acquireLease, bootId, hostName, inspectRun, newRunId, openAttempt, procStartTime, type RunInspection, sameProcess } from "./lease.ts";
 import type { Passing } from "./passing.ts";
+import { earlierPublish } from "./earlier-publish.ts";
 import { stageDef } from "./pipeline.ts";
 import { appendEvent, type PlayRef, refString, savePlay, setStatus } from "./play.ts";
 import type { LedgerMark, PlayState, PlayWait } from "./schemas.ts";
@@ -156,8 +157,8 @@ export function goesOnByItself(f: Factory, play: PlayState, now = Date.now()): b
   // Every open window asks this each second, so a play that has to wait longer costs no read.
   if (play.status !== "running" && !(w && isOver(f, play, w, now))) return false;
   const run = inspectRun(f, play, { ps: false });
-  if (!w) return run.state === "stale" && !diedLongAgo(play, run, now);
-  return run.state !== "live" && !waiterAlive(w, now) && (w.kind !== "usage_limit" || nextTurn(f, now) <= now);
+  if (!w) return run.state === "stale" && !diedLongAgo(play, run, now) && !earlierPublish(f, play);
+  return run.state !== "live" && !earlierPublish(f, play) && !waiterAlive(w, now) && (w.kind !== "usage_limit" || nextTurn(f, now) <= now);
 }
 
 /** Whether the wait is over: its time has come, or the Clay login works again. */
@@ -429,6 +430,8 @@ export function waitOrStop(f: Factory, play: PlayState, s: PassingStop): PlaySta
   const closed = s.finish?.(waits ? "interrupted" : "blocked") ?? play;
   s.kept?.(closed, waits);
   if (!waits) return setStatus(f, { ...closed, wait: undefined }, "blocked", open ? `${title} stopped: ${whatFailed(s.passing)}, and ${open} · ${s.message}` : `${title} stopped waiting: ${whatFailed(s.passing)}, and ${next.stop}. When it works again: gw retry ${refString(play)} · ${s.message}`);
+  // Nothing starts Publish by itself while an earlier publish is open: the person looks in Clay first, and says go.
+  if (earlierPublish(f, closed)) return setStatus(f, { ...closed, wait: undefined }, "blocked", `${s.message.startsWith(`${title}: `) ? "" : `${title}: `}${s.message}`);
   const { wait } = next;
   const held = { ...closed, wait };
   appendEvent(f, play, "note", { wait: { kind: wait.kind, source: wait.source, until: wait.until, tries: wait.tries, runs: wait.runs, error: s.message.slice(0, 500) } }, play.stage);
