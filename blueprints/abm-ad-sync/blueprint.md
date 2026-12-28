@@ -53,12 +53,14 @@ flowchart LR
 - Enhanced Match charges on every run, hence the skip; "Best" costs more than "Good".
 - Keep the ABM list small (Clay narrowed hundreds of thousands of accounts to 300).
 - Contact finding for committees only at tier-1 accounts.
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the follow-up enrollment, and for whoever is mailed something. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** Enhanced Match never runs for a contact that already has hashed emails.
 - **A2 (holdout):** match rate on the synced segment at least 60%.
 - **A3 (deterministic):** exclusion freshness: any customer or opp created more than 48 hours ago is absent from the targeting audiences (zero leaks in a 20-record spot check).
 - **A4 (deterministic):** 100% of delivered records get the follow-up enrollment within 1 day, each behind the QA gate.
+- **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `suppression_check`, `engagement_score`, `find_contacts_by_persona`, `qa_send_gate`, `account_brief`.

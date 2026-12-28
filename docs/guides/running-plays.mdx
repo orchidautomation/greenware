@@ -417,10 +417,10 @@ A `!` marks what you should weigh before a yes: what acts outside Clay or may, w
 
 | Part | What it answers |
 |---|---|
-| `READ THIS FIRST` | A line of the spending record that can't be read (at both gates), what stops every row, what the plan itself warns of, a saved suppression list the plan doesn't use, a record that is missing or damaged with what can't be shown for it, and why a plan came back to you |
+| `READ THIS FIRST` | A line of the spending record that can't be read (at both gates), what stops every row, what the plan itself warns of, a saved suppression list the plan doesn't use, [an audience of opt-outs that no step is given](#opt-outs-on-a-persons-other-records), a record that is missing or damaged with what can't be shown for it, and why a plan came back to you |
 | `DOES` | Your idea as you typed it, right above what the plan does: what starts it, and its steps by name. Compare the two: a part of your idea that got lost shows only there |
 | `ONCE LIVE` | Every step that sends or writes outside Clay, then every step that names an app, a message or an agent's tools and may, then every setting Publish changes after Gate B with its old and new value, the ones that can't be undone first. The last line names the other steps the plan leaves open, each with its own words under it; a step whose `Who gets it` cell says `nobody` isn't open, and stands under `WHO` with who said so |
-| `WHO` | How the plan stands to the client's approved profile, [who gets what each step sends](#who-gets-what-the-play-sends), each source and suppression list with its records in Clay beside what the plan expected, and fields that hold private data |
+| `WHO` | How the plan stands to the client's approved profile, [who gets what each step sends](#who-gets-what-the-play-sends), [which opt-out field or list it reads](#opt-outs-on-a-persons-other-records), each source and suppression list with its records in Clay beside what the plan expected, and fields that hold private data |
 | `COST` | [Three costs](#the-three-costs): testing, one scheduled pass, and a month once it is on. The last two are the plan's estimate |
 | `COULD GO WRONG` | Other warnings, then the to-dos that wait for you before go-live, with what won't work until each is done, then the client's other plays that could reach the same people |
 | `YOUR ANSWER` | What needs your yes, what a yes accepts by itself, each guess with what it decides, and the answers nobody typed |
@@ -591,6 +591,46 @@ READ THIS FIRST
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. One Enter too many at its end decides nothing: the popup asks again. If you type a ruling or other words before you have read to the end, the board keeps them and says which word to type then. Beside the prompt stand the first marked line and how many there are. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
+
+### Opt-outs on a person's other records
+
+Under `WHO`, both gates have one line about opt-outs for every play that may draft, send or enroll. A function has no plan of steps, so it gets the line at Gate B only. It names the opt-out field or list the play reads, so look whether that is yours:
+
+```txt
+Opt-outs: this play reads the opt-out field Email Opt-Out (audf_opt_out). Greenware hasn't confirmed that a second record with the same email is checked too.
+```
+
+The second sentence is there because one person can be on two records in Audiences, and may have opted out on only one of them. Plan and Build are told to look up every record with the person's email, but no run on real Clay has shown Greenware yet what that lookup returns. So the line says this whatever the play does. Look at what Verify wrote about someone who opted out on another record: it tests such a person when your data has one, and says so when it has none.
+
+At Gate A the field comes from the plan: what a step is given, and whom the source audience leaves out. At Gate B it comes from what goes live, with the edits in `golive.md` made. When those edits change it, the line shows both:
+
+```txt
+Opt-outs: once published, this play reads the opt-out field Do Not Email (audf_dne). The tested draft reads the opt-out field Email Opt-Out (audf_opt_out). Greenware hasn't confirmed that a second record with the same email is checked too.
+```
+
+That is a warning. So is a field that Clay doesn't have on people, one that isn't a yes-or-no field, and one that Greenware couldn't look up. When Greenware can't tell which field or list is used, or whether one is, it says that:
+
+```txt
+Opt-outs: Greenware can't tell which opt-out field or list this play uses, or whether it uses one. Nor has it confirmed that a second record with the same email is checked.
+```
+
+The line never stops an approval. If the field is wrong or missing, reject the play to Plan and name the right one. The line can also appear for a play that only scores people with an agent, since Greenware can't tell what an agent's text is for.
+
+A plan can also list an audience of opt-outs and then use it nowhere. Naming it under Risks, in a prompt or in a step's description isn't using it. Both gates name one, under `READ THIS FIRST`:
+
+```txt
+The plan lists Email opt-outs (audseg_84cojy) as a suppression, and nothing that goes live uses it. Unless something else leaves the same people out, they can still be contacted.
+```
+
+Something else can, for example a source audience whose own filter already leaves them out. If nothing does, reject the play and name the audience.
+
+At Gate A a step may name the audience only in a sentence, such as "It doesn't use Email opt-outs" or "without Email opt-outs". Greenware doesn't guess which of the two it means:
+
+```txt
+The plan names Email opt-outs (audseg_84cojy) in step 1, and Greenware can't tell whether that step leaves those people out.
+```
+
+Read that step in the play's `plan.md`. A step uses the audience for sure when it stands in the step's `inputs:`, in a plain list.
 
 ### Other plays that could reach the same people
 
@@ -1391,12 +1431,12 @@ Tests of a single step (`workflows nodes test`) are held only to `maxCreditsPerP
 Gate B says how many of how many were tested. Only records that Clay lists in the saved audience the workflow runs on count as tested from the source; others are named apart. When a limit ended the tests, the play still reaches Gate B, with what was proven, what wasn't, and the one command that goes on:
 
 ```txt
-Tested on a sample: 12 of the 2,792 people in the source.
+Tested on a sample: 12 of the 2,794 people in the source.
 Testing stopped at the credits this round of tests could use (240 of 260), with A4 not proven. To test
 it too and keep what is proven: gw test-more acme/lookalikes-01 --credits 100
 ```
 
-[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. One that failed earlier is tested first, and until real records prove it, Gate B says so, also after a `gw retry` or a step test that passed: `A4 failed in an earlier test, and no test on real records has shown it working since.` Before it starts, it says what it may spend, and where:
+[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. One that failed earlier is tested first, and until real records prove it, Gate B says so, also after a `gw retry` or a step test that passed: `A4 failed in an earlier test, and no test on real records has shown it working since.` The line ends with the command that tests it again. Only new runs count, on enough different real records that each get through the check's step. A read of the draft settles only a failure that nothing but the draft showed, once the draft has changed. If the report of an earlier test [can't be read](/reference/troubleshooting#gate-b-greenware-cant-read-what-an-earlier-test-found-of-a1-a3), Gate B says that too. Before it starts, it says what it may spend, and where:
 
 ```txt
 These tests may spend up to 360 more credits in the Clay workspace "Acme" (ws_123).
@@ -1506,10 +1546,10 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 | `DOES` | Your idea as you typed it, right above what was built: what starts it beside what the plan says does, and its steps by name |
 | `WHEN YOU APPROVE, THIS GOES LIVE` | [What publishing starts](#what-publishing-starts), by the trigger's settings. Every step that [stays off after publishing](#steps-that-stay-off-after-publishing). Then each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
 | `THE REST OF THE DRAFT, AGAINST THE PLAN` | What each added step is and Build's reason for it, the saves to Clay's own Audiences, how many connections differ, and what Greenware compared with the plan and what it didn't. It has a `!` when Clay didn't show the settings of a step that should have been compared |
-| `WHO` | How many records it reaches now, beside what the plan expected, and [who gets what each step sends](#who-gets-what-the-play-sends), as built |
+| `WHO` | How many records it reaches now, beside what the plan expected, [who gets what each step sends](#who-gets-what-the-play-sends), as built, and [which opt-out field or list goes live](#opt-outs-on-a-persons-other-records) |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
 | `COST` | [Three costs](#the-three-costs), now measured: what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), one scheduled pass and what a run costs, and a month for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)). A `!` when it's over a limit you set |
-| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag. Then what approving accepts without one: the steps that stay off after publishing, and the client's standing decision on past results |
+| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag, then what approving accepts without one: the steps that stay off after publishing, and the client's standing decision on past results. While the draft lacks a value you gave, or one only you can give, no flag is enough: it starts with `Gate B can't be approved yet` and the command that does work ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)) |
 | `MORE` | What is only in the details, and the command that shows it |
 
 ### What each check was confirmed by
@@ -1559,11 +1599,13 @@ The plan also names "Find account" or its number (2) on line 34 (Graph) and line
 whole plan: plays/acme/la-01/plan.md
 ```
 
-You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stand the contract's checks of the step, and every other line of the plan that names the step or its number ("node 2", "steps 1-3"), so you can look up a later change of mind. The last line says how many lines of the plan are none of these. Greenware can't find every line that takes the quoted one back: a rule for every step, or one that speaks of the step in other words, may stand there, so open the file when you aren't sure. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
+You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stand the contract's checks of the step, and every other line of the plan that names the step or its number ("node 2", "steps 1-3"), so you can look up a later change of mind. The last line says how many lines of the plan are none of these. Greenware can't find every line that takes the quoted one back: a rule for every step, or one that speaks of the step in other words, may stand there, so open the file when you aren't sure. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve; their last line then counts what is left besides those.
 
-Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. What looks like a secret by itself is left out (`…`), in the error and in the plan's text: a known kind of key, or a longer run that mixes letters with digits. After a name such as `password:` or `token:`, a short value that mixes letters, digits and signs is left out too, such as 'Acme-2026!'.
 
-In the plan's text, only what looks like a secret by itself is left out: a known kind of key, or a longer run that mixes letters with digits. A plain word always stays, so a password that is one plain word stays too. The line then says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
+An error comes from outside, so more of it is left out. After such a name and a colon, the rest of the line goes, whatever it looks like. Only a sentence that is plainly about the field stays, such as 'password: is required' or 'Expired token: **never** stops'. The value of a header, a cookie, a quoted field or `name=value` goes too, and so do every value of a link's query and a login before a host. One that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+
+In the plan's text, plain words always stay, so a password made of them stays too: one word, or a passphrase with spaces such as 'my dog Rex 1987'. Keep passwords out of a plan. Where something is left out, the line says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
 
 Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 
@@ -1870,7 +1912,7 @@ At Gate B every one of these figures, the ones beside the prompt too, and every 
 - **The most a record can cost** is the higher of the costliest test run, also one that failed or waits, and Clay's own estimate of the whole draft. When that is more than the tests cost on average, you see both: `about 27 to 51 credits`.
 - **How many records** is the highest number there is: what the audience holds now, what the plan expects in it, and the plan's runs a month at its own pace, such as `for the 40 people the plan expects (it takes 38 now)`. The plan's numbers count only when the draft runs on the plan's audience, by its id or its name. For another audience it is what that one holds now. When there is no number, or nobody is there today and the plan gives none, the cost is `not known`.
 - **How often** is the schedule that goes live, with `golive.md`'s edits in it.
-- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a waterfall in the draft or in a function it calls, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too.
+- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a waterfall in the draft or in a function it calls, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too. When the only reason is that an older gw built the draft and didn't look inside the functions it calls, a line says so, with the `gw reject … --to build` command. Building it again gives an exact figure for a record, unless one of them has a waterfall or Clay doesn't show it.
 - **A limit you set** is compared with the most it can cost. A figure that says `at least` is never called within a limit.
 
 When one pass isn't known, the line says why and how to reckon it yourself:
@@ -1881,7 +1923,7 @@ COST  One scheduled pass: not known, because the draft doesn't say which audienc
       pass costs that many times what one record does. …
 ```
 
-The same figures go into everything written after Gate B: `ops.md`, a function's handoff and the decision maker's brief. `gw check` holds what the live runs cost against them. `ops.md` has them like this:
+Your approval keeps these figures, and they go into everything written after Gate B: `ops.md`, a function's handoff and the decision maker's brief. `gw check` holds what the live runs cost against them, also when the audience has grown since. `ops.md` has them like this:
 
 ```txt
 - Measured credits per run: 14 credits (5 data + 9 action), the mean of 3 completed test runs
@@ -2899,7 +2941,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
 | `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
-| `spend` | the runs of the last 30 days cost 1.5× or more of what Gate B said they would, or there were as many more runs than the plan counts on where Gate B couldn't say what a month costs |
+| `spend` | the runs of the last 30 days cost 1.5× or more of what Gate B said they would, or there were as many more runs than the plan counts on where Gate B couldn't say what a month costs. For a play approved before gw kept those figures, the title says what it compares with instead: `what its tests come to`, or `what its tests and the last count of its audience come to` |
 | `overlap` | another live play writes to the same campaign, list or field |
 | `quiet` | a scheduled trigger has missed 2 of its periods, counted from its start date when that is later than the publish or its last run; or its schedule ended, or starts only more than 30 days from now (the title names the date, which may be a typing mistake) |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |

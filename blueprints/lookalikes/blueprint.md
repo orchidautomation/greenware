@@ -60,6 +60,7 @@ flowchart LR
 - Defer the email waterfall until after approval.
 - Run the competitor Claygent only when the variant is on.
 - Use the client's own provider keys where it has them.
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any draft or send, after the step that finds the contact's email. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression runs before any paid enrichment node.
@@ -68,6 +69,7 @@ flowchart LR
 - **A4 (holdout):** persona precision ≥ 80% on 30 sampled contacts against `gold/good_contacts.csv`, or a blind human review.
 - **A5 (deterministic):** no CRM write, enrollment or send happens without an approval branch.
 - **A6 (judgment):** AE blind review: ≥ 60% of 20 surfaced accounts rated "would work".
+- **A7 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `find_contacts_by_persona`, `email_waterfall`, `draft_message`, `qa_gate`. These are candidates for `gw clay workflows groups publish-as-function` once proven.
