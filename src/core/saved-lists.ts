@@ -65,7 +65,7 @@ function looksLike(text: string, kind: SuppressionKind): string[] {
 }
 
 export interface PlanLists {
-  /** The steps that reach somebody, or null when the plan's graph can't be read. */
+  /** The steps that reach somebody, or null when the plan's graph can't be read. Empty, unread, when no list is saved or planned. */
   reaches: string[] | null;
   /** Lists with a step in the plan. */
   planned: string[];
@@ -81,9 +81,11 @@ export interface PlanLists {
 
 export function planLists(f: Factory, play: PlayState): PlanLists {
   const dir = playDir(f, play);
-  const reaches = reaching(dir);
   const planned = planListsMissing(f, play).needed;
   const saved = savedLists(f, play.client);
+  // Asked for every screen of a gate, so a client without a list costs no further reading of the plan.
+  if (!planned.length && !Object.keys(saved).length) return { reaches: [], planned, loose: [], leftOut: [], undecided: [], idle: [] };
+  const reaches = reaching(dir);
   const out = Object.keys(saved).filter((x) => !planned.includes(x));
   const leftOut = out.filter((x) => decided(play, x, saved));
   const rest = out.filter((x) => !leftOut.includes(x));
@@ -92,6 +94,9 @@ export function planLists(f: Factory, play: PlayState): PlanLists {
   const undecided = rest.map((list): Undecided => play.withoutLists?.[list] ? { list, why: "changed" } : nothing.has(list) ? { list, why: "nothing", said: nothing.get(list)! } : { list, why: "none" });
   return { reaches, planned, loose: planned.flatMap((x) => pastList(dir, x, reaches ?? [])), leftOut, undecided: needed ? undecided : [], idle: needed ? [] : rest };
 }
+
+/** The saved lists the plan has no step for. Without a saved list there are none, and the plan isn't read. */
+export const passedOver = (f: Factory, play: PlayState): Pick<PlanLists, "undecided" | "idle"> => (suppressionLists(f, play.client).length ? planLists(f, play) : { undecided: [], idle: [] });
 
 /** A person left this very list out of the play. */
 const decided = (play: PlayState, x: string, saved: Readonly<Record<string, string>>): boolean => {
@@ -196,7 +201,7 @@ export function savedListLines(f: Factory, play: PlayState, gate: "A" | "B"): Li
 
 /** The saved lists a plan passes over because it says that nothing leaves Clay. Nothing was checked then, so it is marked. */
 export function idleListLines(f: Factory, play: PlayState): ListLine[] {
-  const idle = play.deliverable === "workflow" ? planLists(f, play).idle : [];
+  const idle = play.deliverable === "workflow" ? passedOver(f, play).idle : [];
   return idle.length ? [{ text: `Saved opt-out lists not applied: ${names(idle)}. The plan says nothing leaves Clay`, tone: "warn" }] : [];
 }
 

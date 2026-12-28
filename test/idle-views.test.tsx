@@ -442,7 +442,7 @@ test("while a play's file can't be read, the header's credits say they leave it 
   expect(await frameNow()).not.toContain("without the damaged plays");
 });
 
-// One round per time the key reads the plan, between two hundred and fifty and three hundred of them, so each case has a test and a time limit of its own.
+// One round per time the key reads the plan, about three hundred of them, so each case has a test and a time limit of its own.
 for (const damaged of [false, true]) {
   test(`whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen${damaged ? ", beside a damaged play" : ""}`, async () => {
     t = await factoryAtGateA();

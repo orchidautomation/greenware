@@ -13,7 +13,7 @@ import { advance } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { coveredLines, gateAList } from "../src/core/gate-asks.ts";
 import { gateReviewLines, marked } from "../src/core/gate-block.ts";
-import { decideGate, type GateDecision, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, isGateApproved, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
 import { WITHOUT_RESULTS } from "../src/core/no-data.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { refusalPrinted } from "../src/core/printed.ts";
@@ -120,16 +120,25 @@ for (const gate of ["A", "B"] as const) {
     reviewGate(base, REF, gate);
     const files = [...gateReviewFiles(base, loadPlay(base, REF), gate), "questions.json"];
     expect(files).toEqual(expect.arrayContaining(gate === "A" ? ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] : ["verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json", "golive.md"]));
+    const ended: string[] = [];
     for (const name of files) {
       const f = copy(base);
       appendFileSync(path(f, name), "\n");
       if (gate === "B") passed(f);
       const e = refusal(f, gate, all(gate), name);
+      // A file of Gate A's ends that approval, so nothing here can approve it: only a new plan does.
+      if (gate === "B" && !isGateApproved(f, REF, "A")) {
+        expect([name, e.message]).toEqual([name, expect.stringMatching(/gw reject acme\/all-01 --gate B --to (?:plan|spec) /)]);
+        expect([name, e.message]).toEqual([name, expect.not.stringContaining("gw approve")]);
+        ended.push(name);
+        continue;
+      }
       expect([name, e.message]).toEqual([name, expect.stringMatching(new RegExp(`Changed: [^\\n]*\\b${name.replace(".", "\\.")}`))]);
       showsNow(f, gate, e.message, name);
       refusalPrinted(e);
       expect([name, approve(f, gate, all(gate)).decision]).toEqual([name, "approved"]);
     }
+    expect(ended).toEqual(gate === "A" ? [] : ["golive.md"]);
   });
 
   test(`Gate ${gate}: no flag, alone or with the rest, skips the check`, () => {
@@ -155,7 +164,8 @@ for (const gate of ["A", "B"] as const) {
   test(`Gate ${gate}: the command a refusal prints approves at once, and so does the same yes again, with and without a terminal`, async () => {
     const base = at(gate);
     reviewGate(base, REF, gate);
-    appendFileSync(path(base, "golive.md"), "\nOne more line.\n");
+    const changed = gate === "A" ? "golive.md" : "verification.md";
+    appendFileSync(path(base, changed), "\nOne more line.\n");
     // Without a terminal: the real command line, and the command as it was printed.
     const f = copy(base);
     const gw = async (line: string) => {
@@ -165,7 +175,7 @@ for (const gate of ["A", "B"] as const) {
     };
     const typed = gate === "A" ? "" : ` --accept-failed '${all("B").acceptFailed}' --accept-unverified '${all("B").acceptUnverified}' --ack-no-standards --ack-todo crm.owner --ack-live ${live}`;
     const no = await gw(`gw approve acme/all-01 --gate ${gate}${typed}`);
-    expect([no.code, no.err, `${no.out}${no.err}`]).toEqual([1, expect.stringContaining("Changed: golive.md"), expect.not.stringContaining("This approval covers")]);
+    expect([no.code, no.err, `${no.out}${no.err}`]).toEqual([1, expect.stringContaining(`Changed: ${changed}`), expect.not.stringContaining("This approval covers")]);
     const command = /gw approve acme\/all-01 .*--expect [0-9a-f]{64}.*/.exec(no.err)![0];
     const yes = await gw(command);
     expect([yes.code, yes.err]).toEqual([0, expect.not.stringContaining("gw: ")]);
@@ -175,7 +185,7 @@ for (const gate of ["A", "B"] as const) {
     const person = { tty: true, print: () => {}, ask: () => ({ question: async () => "y", close() {} }) };
     const again = () => withReason(async (y) => approve(g, gate, { ...all(gate), ...y }), person);
     const e = await again().then(() => null, (x) => x);
-    expect(e?.message).toContain("Changed: golive.md");
+    expect(e?.message).toContain(`Changed: ${changed}`);
     refusalPrinted(e);
     expect(await again()).toMatchObject({ decision: "approved" });
   });
