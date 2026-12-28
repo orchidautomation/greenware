@@ -211,8 +211,8 @@ export const PlayState = z.object({
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** For each stage, the stop a person last started the play again from, and how often in a row it was that one (same-stop.ts). */
   startedAgain: z.array(z.object({ stage: StageId, key: z.string(), times: z.number().int().positive(), /** The stage's output had passed its checks, and the play stopped after that. */ passed: z.boolean().optional(), /** A reopening was tried at this stop, whatever came later. */ reopened: z.boolean().optional() })).optional().catch(undefined),
-  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no Verify that records them has started yet. */
-  failedChecks: z.array(z.object({ id: z.string(), asks: z.string() })).optional().catch(undefined),
+  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no report was accepted since gw keeps this. `at`: when it was recorded; only runs since then can clear it. `draft`: only a read of this draft showed the failure. `unread`: the earlier report can't be read, so nobody knows. */
+  failedChecks: z.array(z.object({ id: z.string(), asks: z.string(), at: z.string().optional(), draft: z.string().optional(), unread: z.literal(true).optional() })).optional().catch(undefined),
   /** Credits a person let this play's tests use beyond `maxCreditsPerPlay` (`gw test-more --credits`). */
   testCredits: z.array(z.object({ credits: z.number().int().positive(), by: z.string(), at: z.string() })).optional(),
   /**
@@ -524,6 +524,13 @@ export const DraftSend = z.object({
 });
 export type DraftSend = z.infer<typeof DraftSend>;
 
+/** Which opt-out fields on people and which email lists a draft reads. `problem`: Clay has no such field, it isn't yes-or-no, or Clay's fields couldn't be read. */
+const OptOutUse = z.object({
+  fields: z.array(z.object({ id: z.string(), name: z.string().optional(), problem: z.enum(["missing", "type", "unread"]).optional() })),
+  lists: z.array(z.string()),
+});
+export type OptOutUse = z.infer<typeof OptOutUse>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -559,6 +566,10 @@ export const SnapshotRecord = z.object({
   suppressionHashes: z.record(z.string(), z.string()).optional(),
   /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
   repsHash: z.string().optional(),
+  /** The opt-out fields and lists the draft reads as tested, and as it goes live with golive.md's edits (ORCHID-792). */
+  optOuts: z.object({ tested: OptOutUse, live: OptOutUse }).optional(),
+  /** Audiences the plan leaves people out by that no step or trigger going live is set to. */
+  unusedSuppressions: z.array(z.string()).optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
   /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */
@@ -1024,6 +1035,11 @@ export const Verification = z.object({
         rowIds: z.array(z.string().min(1)).default([]),
         /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
         confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
+        /**
+         * Written by the engine, and only what it finds itself counts: enough different real records got through the check's
+         * step, each in a run of its own started since the check last failed (failed-checks.ts).
+         */
+        onRecords: z.literal(true).optional().catch(undefined),
         /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
         assumptions: z.array(z.string()).optional().catch(undefined),
         /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */
@@ -1106,6 +1122,17 @@ export const Covered = z.object({
 });
 export type Covered = z.infer<typeof Covered>;
 
+const CostNow = z.object({ low: z.number(), high: z.number(), atLeast: z.array(z.string()) });
+const CostOverTime = z.union([z.object({ runs: z.number(), by: z.enum(["plan", "expects", "today", "batch"]), atLeast: z.array(z.string()), how: z.string(), cost: CostNow }), z.object({ why: z.string(), then: z.string().optional() })]);
+/** What a play costs once live, as Gate B showed it: the figures, and the same in words. */
+export const ApprovedCosts = z.object({
+  record: CostNow.extend({ notes: z.array(z.string()) }).nullable(),
+  pass: CostOverTime.nullable(),
+  month: CostOverTime,
+  lines: z.array(z.object({ text: z.string(), short: z.string() })),
+});
+export type ApprovedCosts = z.infer<typeof ApprovedCosts>;
+
 export const Approval = z.object({
   gate: z.enum(["A", "B"]),
   decision: z.enum(["approved", "rejected"]),
@@ -1147,6 +1174,8 @@ export const Approval = z.object({
   review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
   /** Gate B: the steps shown as staying off after publishing, [] when there were none. Missing in an approval made before Gate B showed them. */
   staysOff: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })).optional(),
+  /** Gate B: what it said this costs once live. The counts behind it are taken again later, so what is written after the approval keeps to these. Missing in an approval made before gw kept them. */
+  costs: ApprovedCosts.optional(),
   /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
   reviewHash: z.string().optional(),
   /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */

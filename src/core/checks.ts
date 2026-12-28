@@ -1,4 +1,5 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
+import { failedSince } from "./failed-checks.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { answersInTheWay } from "../clay/answers.ts";
@@ -27,6 +28,7 @@ import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from ".
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
+import { builtOptOuts } from "./opt-out-records.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
@@ -350,6 +352,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [...wrong, unrecorded];
   let planTriggers: Record<string, string> | undefined;
+  let optOuts: Pick<SnapshotRecord, "optOuts" | "unusedSuppressions"> = {};
   let goLiveChanges: GoLiveEdit[] = [];
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
@@ -371,6 +374,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     wrong.push(...goLive);
+    if (!wrong.length) optOuts = builtOptOuts(f, play, freeze, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])), (args) => checkRead(f, play, "build", args));
   }
   // Every list the steps hold, planned or not: feedback at Gate B can add one that no plan names.
   let lists: BuiltLists | undefined;
@@ -385,6 +389,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     wrong.push(...lists.errors);
   }
   if (wrong.length) return wrong;
+  if (buildsFunction(play.deliverable)) optOuts = builtOptOuts(f, play, freeze, [], new Map(), (args) => checkRead(f, play, "build", args));
   const called = [...new Set(Object.values(freeze.draftNodes).flatMap((n) => functionsIn(n.tools)))].map((id) => ({ id, holds: holdsWaterfall(id, facts) }));
   const takenAt = nowIso();
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
@@ -403,6 +408,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerHashes: freeze.triggerHashes,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
+      ...optOuts,
       // Recorded also when it holds none: every later check then knows Build looked.
       ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       ...(repsHash ? { repsHash } : {}),
@@ -451,6 +457,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const wf = snap.workflowId;
   const calls = stageCalls(f, play, "verify", snap.takenAt).filter((e) => e.args[3] === wf);
   const receipts = calls.filter((e) => e.ts >= attemptStartedAt && e.exitCode === 0).flatMap((e) => e.testRuns ?? []);
+  /** When each run was asked for. A test a person approved in Clay may be from an earlier attempt. */
+  const askedAt = new Map(calls.flatMap((e) => (e.testRuns ?? []).map((r) => [r.runId, Date.parse(e.ts)] as const)));
   for (const call of calls.filter((e) => e.heldTestId)) {
     const id = call.heldTestId!;
     const value = (key: string) => call.args.find((a) => a.startsWith(key + "="))?.slice(key.length + 1) ?? (call.args.includes(key) ? call.args[call.args.indexOf(key) + 1] : undefined);
@@ -474,6 +482,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     if (!result.success || JSON.stringify(rowRuns.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
       return [`Approved test ${id} did not return run IDs for its exact rows; inspect the executed request in Clay, do not resubmit`];
     }
+    for (const r of rowRuns) askedAt.set(r.runId, Date.parse(call.ts));
     receipts.push(...rowRuns.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
   // A routine or function started by hand (ORCHID-604) has no source of real rows: its group must still run, on any
@@ -510,6 +519,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   }
   const exercised = new Set(target.nodeIds.filter((id) => !badTests.has(id) && nodeTests.some((e) => e.args.includes(id))));
   const byNode = new Map<string, Set<string>>();
+  /** The nodes each run of a real row got through. */
+  const byRun = new Map<string, ReadonlySet<string>>();
   /** For each row, the nodes it reached only past a step real Clay would fail, and why. */
   const unproven = new Map<string, Map<string, string>>();
   const runIds = new Set<string>();
@@ -536,6 +547,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       const { proven, unproven: beyond } = provenNodes(run.data.nodes);
       if (beyond.size) unproven.set(rowId, beyond);
       tests.add(rowId, proven);
+      if (real) byRun.set(runId, new Set(proven.map((n) => n.nodeId)));
       for (const n of proven) {
         exercised.add(n.nodeId);
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
@@ -589,10 +601,18 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
   const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
-  for (const a of passed.filter((x) => !earned.has(x.id))) {
+  for (const a of passed) {
+    const was = earned.get(a.id);
+    if (was && was.confirmedBy !== "graph") continue;
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
-    const rested = verdict.rowIds.filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
-    earned.set(a.id, { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
+    const nodes = verdict.nodeId ? [verdict.nodeId] : [];
+    const rested = [...new Set(verdict.rowIds)].filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
+    // As in a workflow's Verify: different real rows, each in a run of its own since the check last failed.
+    const since = failedSince(play, contract.assertions, a) ?? 0;
+    const through = receipts.filter((r) => askedAt.get(r.runId)! >= since && verdict.rowIds.includes(r.rowId) && byRun.get(r.runId)?.has(verdict.nodeId ?? ""));
+    const enough = restsOn([...new Set(through.map((r) => r.rowId))].map((id) => supplies.get(id) ?? "other"), f.config.minRealRowsPerAssertion) === "records";
+    const onRecords = enough && !Object.keys(assumed(through.map((r) => r.runId), nodes)).length ? { onRecords: true as const } : {};
+    earned.set(a.id, was ? { ...was, ...onRecords } : { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...onRecords, ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), nodes) });
   }
   // Every test run on this draft that Greenware has a receipt for, the failed ones the report leaves out included.
   const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);

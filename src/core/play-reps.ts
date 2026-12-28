@@ -12,7 +12,7 @@ import { BUILT_GRAPH } from "./built-graph.ts";
 import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
-import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
+import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
 import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
@@ -756,17 +756,38 @@ const NO_VIEW: Unsure = { says: (x) => `Greenware can't see who "${x}" sends to`
 /** The words for Plan that settle every one of these. */
 const settling = (whys: readonly string[]): string => whys.flatMap((why) => [ONLY_LIVE, NO_FIELD, NO_VIEW].flatMap((x) => { const step = x.is.exec(why)?.[1]; return step === undefined ? [] : [x.ask(step)]; })).join("; ");
 
+interface RepRows { tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number> }
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+/** The record noteHandoffs left, if it is whole. An older gw kept only how many rows got through; that says nothing of who. */
+function repRowsIn(x: unknown): RepRows | null {
+  const r = x as Partial<Record<keyof RepRows, unknown>> | null;
+  const whole = !!r && isCount(r.tested) && [r.to, r.held, r.stopped, r.unsure].every((all) => typeof all === "object" && all !== null && !Array.isArray(all) && Object.values(all).every(isCount));
+  return whole && Object.keys(r.held as object).every((key) => WHYS.has(key)) ? (r as RepRows) : null;
+}
+
 /** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
 export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
   const snap = shownSnapshot(f, ref);
   if (!snap?.repsHash) return null;
-  const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number> } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
-  if (!rows) return null;
+  const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
+  // A record that doesn't say which draft it is of may be this one's, so it isn't passed over.
+  const record = readEvents(f, ref).flatMap((e) => {
+    if (!("repRows" in e.data)) return [];
+    const of = (e.data.repRows as { snapshotId?: unknown } | null)?.snapshotId;
+    return typeof of !== "string" || of === snap.snapshotId ? [e.data.repRows] : [];
+  }).at(-1);
+  // Verify keeps one for every draft it passes. Before that there is nothing to say.
+  if (record === undefined && !loadPlay(f, ref).verifiedReportHash) return null;
+  const rows = repRowsIn(record);
+  if (!rows) {
+    const tested = (record as { tested?: unknown } | null | undefined)?.tested;
+    return { tone: "bad", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${isCount(tested) && tested ? listed(tested, "real row") : "real rows"} tested, or whether any was held: ${record === undefined ? "the play has no record of it" : "its record of that is damaged, or an older gw wrote it"}. To test again and record it: ${again("test again: the record of who gets the rows can't be read")}` };
+  }
   const list = readable(f, ref.client);
   // A name is shown to the person, and never written to the play.
   const name = (id: string) => { const rep = typeof list === "string" ? undefined : repOf(list.reps, id); return rep?.name ? `${rep.name} (owner ${id})` : `owner ${id}`; };
   const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`), Object.entries(rows.unsure).map(([why, n]) => `${n}: ${why}`)).join("; ");
-  const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
   // Another test of the same draft would end at the same place, so only the plan can settle it.
   const ask = settling(Object.keys(rows.unsure));
   const settle = ask ? `. To settle it, change the plan: gw reject ${refString(ref)} --gate B --to plan --comment ${quoteArg(oneLine(ask))}` : "";

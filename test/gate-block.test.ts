@@ -595,7 +595,7 @@ test("each reason Gate B needs is printed with the words that work as they stand
 
 test("a default the person accepted is theirs, and one that was only assumed is not", () => {
   const says = (accepted: boolean) => inSection(block("small.A", (f) => { (f as GateAFacts).assumed = [{ id: "Q1", question: "Who reviews?", answer: "The owner", ...(accepted ? { by: "you accepted the default", accepted: true as const } : { by: "the default" }) }]; }), "answer").join("\n");
-  expect(says(true)).toContain("Approving keeps this answer, defaults and the agent's own:");
+  expect(says(true)).toMatch(/^Approving keeps this answer:$/m);
   expect(says(true)).toContain("(you accepted the default)");
   expect(says(false)).toContain("which you didn't type:");
 });
@@ -611,6 +611,50 @@ test("beside a prompt: the verdict or the job, then the first problem and how ma
   expect(inShort(b).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
   const calm = block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; });
   expect([inShort(calm).problem, problemRow(calm, 80)]).toEqual([null, null]);
+});
+
+test("beside a prompt, a check that failed earlier is never the part that is cut", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { movedShort: ["the audience was changed after the plan was approved", "the client's rules were changed after it too"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3", "A4"], unreadBefore: ["A2"] });
+  });
+  for (const width of [40, 80]) {
+    const rows = problemRows(b, width);
+    expect(rows.every((r) => Bun.stringWidth(r) <= width)).toBe(true);
+    const all = rows.join(" ").replace(/\s+/g, " ");
+    expect(all).toStartWith("! A3, A4 failed in an earlier test and aren't proven on real records since ! what an earlier test found of A2 can't be read ! ");
+  }
+});
+
+test("beside a prompt: why it can't be approved yet, then who should have been left out, then what failed earlier, then the rest", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] }, notLeftOutShort: ["people no longer are"], movedShort: ["a decision"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3"] });
+  });
+  expect(problemRows(b, 120).slice(0, 4)).toEqual([
+    "! can't be approved yet: needs one more build first",
+    "! people no longer are",
+    "! A3 failed in an earlier test and isn't proven on real records since",
+    expect.stringMatching(/^! a decision/),
+  ]);
+});
+
+test("an opt-out audience the plan lists and nothing uses stands first at both gates and is the marked line beside the prompt, after why it can't be approved yet", () => {
+  const unused = { text: "The plan lists Email opt-outs as a suppression, and nothing uses it.", tone: "warn" as const };
+  const reads = { text: "Opt-outs: this play reads the field Email Opt-Out.", tone: "warn" as const };
+  for (const name of ["small.A", "small.B"]) {
+    const facts = structuredClone(saved(name).facts) as GateFacts;
+    Object.assign(facts, { records: [reads] });
+    if (name === "small.A") Object.assign((facts as GateAFacts).groups, { suppression: [unused] });
+    else Object.assign(facts, { suppression: [unused], refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] } });
+    const b = buildGateBlock(facts);
+    expect([name, inSection(b, "first"), inSection(b, "who").includes(reads.text)]).toEqual([name, expect.arrayContaining([unused.text]), true]);
+    const rows = problemRows(b, 120);
+    expect([name, rows.at(-1)]).toEqual([name, expect.stringContaining(`! ${unused.text}`)]);
+    if (name === "small.B") expect(rows[0]).toBe("! can't be approved yet: needs one more build first");
+  }
 });
 
 test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {

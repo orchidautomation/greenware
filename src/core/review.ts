@@ -20,6 +20,7 @@ import { cutId, type Debt, howMany, notApplied, titleOf } from "./audience-exclu
 import { exclusionOf } from "./audience-roles.ts";
 import { audienceMapNotes, audienceMapWarnings, awaySays, groupsChanged, loadAudienceMap, mapElsewhere, mapLost, readAt, unanswered, unansweredSays } from "./audience-map.ts";
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
+import { planUnusedSuppressions, recordsLine } from "./opt-out-records.ts";
 import { loadQuestions } from "./questions.ts";
 import { idleListLines } from "./saved-lists.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
@@ -50,7 +51,7 @@ import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, section } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, section } from "./validate.ts";
 import { planLeavesOut, publishedApplies, publishedHidden, savedNow } from "./leaves-out.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { keptRepsLine, leftSinceBuild, repsChangedLine } from "./play-reps.ts";
@@ -387,9 +388,30 @@ function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<Return
   return lines;
 }
 
-/** Saved opt-out lists that nothing will be checked against, which a person must not miss: at Gate A, the ones a plan passes over because it says nothing leaves Clay. */
+/** Which opt-out field or list the play reads (ORCHID-792), at both gates of a play that may draft, send or enroll. */
+export function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const line = recordsLine(f, play, gate);
+  return line ? [{ text: line.text, ...(line.warn ? { tone: "warn" as const } : {}) }] : [];
+}
+
+/**
+ * What could leave people out and nothing uses: an audience the plan lists and gives no step (ORCHID-792), and at Gate A
+ * the saved lists a plan passes over because it says nothing leaves Clay (ORCHID-803).
+ */
 export function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
-  return gate === "A" ? idleListLines(f, play) : [];
+  if (play.deliverable !== "workflow") return [];
+  const idle = gate === "A" ? idleListLines(f, play) : [];
+  const dir = playDir(f, play);
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan)) return idle;
+  if (gate === "B" || !planDescribesData(dir)) {
+    const audiences = gate === "B" ? (snapshotOf(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
+    const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
+    return [...idle, ...audiences.map(({ name, steps }): ReviewLine => ({ tone: "warn", text: steps.length
+      ? `The plan names ${name} in step${steps.length > 1 ? "s" : ""} ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, and Greenware can't tell whether ${steps.length > 1 ? "those steps leave" : "that step leaves"} those people out.`
+      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }))];
+  }
+  return idle;
 }
 
 /**
