@@ -3,6 +3,7 @@
  * Taking the defaults, and `Qn:` answers in a gate comment, then name the questions they were read from.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { advance, stopPlay } from "../src/core/engine.ts";
@@ -128,11 +129,14 @@ test("on a finished play the printed command holds the person's own words, and a
     expect(refused.err, decide).toContain('start a new one: gw idea acme "change acme/m: Q1: US only"');
     expect(refused.err).not.toContain("<your answer>");
   }
+  const files = () => [...new Bun.Glob("**/*").scanSync({ cwd: t.f.root, dot: true })].filter((x) => !x.startsWith("state/")).sort().map((x) => [x, Bun.hash(readFileSync(join(t.f.root, x)))]);
+  const before = files();
   for (const blank of ["<your answer>", "<what to change>"]) {
     const idea = shell(`gw idea acme 'change acme/m: ${blank}' --no-run`);
     expect(idea.code).not.toBe(0);
     expect(idea.err).toContain(`must be real text, so nothing was recorded. Replace ${blank} with your own words`);
   }
+  expect(files()).toEqual(before); // nothing was started, and nothing was saved
   expect(listPlays(t.f).map((p) => p.id)).toEqual(["m"]);
 });
 
