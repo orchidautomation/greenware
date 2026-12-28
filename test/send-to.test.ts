@@ -592,6 +592,15 @@ test("a function is handed send_to, never the record, and sends to that alone", 
   for (const given of [{ owner_id: pin("own", "$.owner_id") }, { record: pin("own", "$") }, { account_id: pin("own", "$.Id") }]) expect(call(given, inner("$.send_to_email"))).toContain('"Notify" doesn\'t take who gets it from');
 });
 
+test("who gets it is read the same from flat inputs as from JSON Schema", () => {
+  const flat = (nodes: Json[]) => nodes.map((n) => ({ ...n, inputSchema: Object.fromEntries(Object.entries(n.inputSchema.properties as Json).map(([k, v]) => [k, { description: k, ...v }])) }));
+  const right = [...base(), good()];
+  expect([check(right), check(flat(right))]).toEqual(["", ""]);
+  const owner = [...base(), dm(pin("own", "$.owner_email"))];
+  expect(check(owner)).toContain("takes recipient from the record's owner");
+  expect(check(flat(owner))).toBe(check(owner));
+});
+
 test("the steps printed in the knowledge file pass Build as they stand, and only an active rep comes out of them", () => {
   const page = readFileSync(join(PACKAGE_ROOT, "knowledge/synthesis/07-handoffs-graph.md"), "utf8");
   const printed = JSON.parse(/```json\n(\[\n  \{ "name"[\s\S]*?\n\])\n```/.exec(page)![1]!) as Json[];

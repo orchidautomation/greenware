@@ -14,7 +14,7 @@ const group = graph.summary.nodeGroups.find((g) => g.id === snap.functionTarget.
 const normalize = graph.nodes.find((n) => n.name === "Normalize domain" && group.nodes.some((m) => m.id === n.id));
 const present = graph.nodes.find((n) => n.name === "Mark presence" && group.nodes.some((m) => m.id === n.id));
 if (!normalize?.code.includes('(context.get_input("domain") or "").strip().lower()') || !present?.code.includes('"present": bool(domain)') ||
-    present.inputSchema.domain.sourceNodeId !== normalize.id || present.outputSchema.present !== "boolean") throw new Error("Wrong domain normalization, output, or missing-input logic");
+    present.inputSchema.domain.sourceNodeId !== normalize.id || present.outputSchema.present?.type !== "boolean") throw new Error("Wrong domain normalization, output, or missing-input logic");
 let rows = gw("workflows", "test-data", "list", wf).data;
 if (!rows.length) rows = gw("workflows", "test-data", "seed", wf).data;
 const sample = rows.filter((row) => row.origin === "csv").slice(0, 3);

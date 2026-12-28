@@ -35,8 +35,16 @@ const REPS_FILE = "reps.json";
 export const WHO_CODE = "who.py";
 /** The same for a workflow that uses no CRM, so nothing can say whether somebody left. */
 export const WHO_CODE_NO_CRM = "who-no-crm.py";
-/** What the step gives, all text. `send_to` (the CRM ID) and `send_to_email` are "" unless the row may go to that person; `reason` then says why. */
-export const WHO_OUTPUTS = { send_to: "string", send_to_email: "string", rep_name: "string", took_over_from: "string", look_up: "string", reason: "string" } as const;
+const textField = (description: string) => ({ type: "string" as const, description });
+/** What the step gives, all text, as an outputSchema live Clay takes. `send_to` (the CRM ID) and `send_to_email` are "" unless the row may go to that person; `reason` then says why. */
+export const WHO_OUTPUTS = {
+  send_to: textField("CRM owner ID of the person who gets it, or empty"),
+  send_to_email: textField("Work email of the person who gets it, or empty"),
+  rep_name: textField("Name of the person who gets it, or empty"),
+  took_over_from: textField("The owner who left, when somebody took over"),
+  look_up: textField("CRM owner ID to look up"),
+  reason: textField("Why nobody gets it, or empty"),
+};
 
 const OwnerId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "a CRM owner ID is letters, digits, _ or -");
 const Rep = z.object({

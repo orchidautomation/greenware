@@ -19,7 +19,13 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
 ```json
 [
   { "name": "[GREENWARE] who to look up", "nodeType": "code", "code": "<who.py>",
-    "outputSchema": { "send_to": "string", "send_to_email": "string", "rep_name": "string", "took_over_from": "string", "look_up": "string", "reason": "string" },
+    "outputSchema": {
+      "send_to": { "type": "string", "description": "CRM owner ID of the person who gets it, or empty" },
+      "send_to_email": { "type": "string", "description": "Work email of the person who gets it, or empty" },
+      "rep_name": { "type": "string", "description": "Name of the person who gets it, or empty" },
+      "took_over_from": { "type": "string", "description": "The owner who left, when somebody took over" },
+      "look_up": { "type": "string", "description": "CRM owner ID to look up" },
+      "reason": { "type": "string", "description": "Why nobody gets it, or empty" } },
     "inputSchema": { "type": "object", "properties": { "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" } } },
     "incomingEdges": [{ "sourceNode": "<Owner>" }] },
   { "name": "Look them up", "nodeType": "tool",
@@ -28,7 +34,13 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
     "inputSchema": { "type": "object", "properties": { "look_up": { "type": "string", "sourceNodeId": "<[GREENWARE] who to look up>", "sourcePath": "$.look_up" } } },
     "incomingEdges": [{ "sourceNode": "<[GREENWARE] who to look up>" }] },
   { "name": "[GREENWARE] who gets this", "nodeType": "code", "code": "<who.py>",
-    "outputSchema": { "send_to": "string", "send_to_email": "string", "rep_name": "string", "took_over_from": "string", "look_up": "string", "reason": "string" },
+    "outputSchema": {
+      "send_to": { "type": "string", "description": "CRM owner ID of the person who gets it, or empty" },
+      "send_to_email": { "type": "string", "description": "Work email of the person who gets it, or empty" },
+      "rep_name": { "type": "string", "description": "Name of the person who gets it, or empty" },
+      "took_over_from": { "type": "string", "description": "The owner who left, when somebody took over" },
+      "look_up": { "type": "string", "description": "CRM owner ID to look up" },
+      "reason": { "type": "string", "description": "Why nobody gets it, or empty" } },
     "inputSchema": { "type": "object", "properties": {
       "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" },
       "crm": { "type": "object", "sourceNodeId": "<Look them up>", "sourcePath": "$" } } },
@@ -38,7 +50,7 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
     "rulesConditionalConfig": { "rules": [{ "id": "someone", "name": "Someone", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["send_to"], "operator": "NotEqual", "value": "" }] } }] },
     "incomingEdges": [{ "sourceNode": "<[GREENWARE] who gets this>" }] },
   { "name": "Held: nobody to get it", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": context.get_input(\"reason\")}\n",
-    "outputSchema": { "status": "string" },
+    "outputSchema": { "status": { "type": "string", "description": "What became of the row" } },
     "inputSchema": { "type": "object", "properties": { "reason": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.reason" } } },
     "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "isDefaultRoute": true }] },
   { "name": "Live run?", "nodeType": "conditional", "conditionalMode": "rules",
@@ -46,7 +58,7 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
     "rulesConditionalConfig": { "rules": [{ "id": "live", "name": "Live", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["run_mode"], "operator": "Equal", "value": "live" }] } }] },
     "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "ruleId": "someone" }] },
   { "name": "Would hand it over", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": \"test: \" + context.get_input(\"send_to\")}\n",
-    "outputSchema": { "status": "string" },
+    "outputSchema": { "status": { "type": "string", "description": "What became of the row" } },
     "inputSchema": { "type": "object", "properties": { "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" } } },
     "incomingEdges": [{ "sourceNode": "<Live run?>", "isDefaultRoute": true }] },
   { "name": "Create the task", "nodeType": "tool",
@@ -77,7 +89,7 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 
 - **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
 - **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
-- **People** can have several companies in Clay, each with its own owner. Under a people trigger the person's own fields are in `$.fields`, and `$.accounts` lists companies as `[{ "id": 123456789 }]`, in some runs with a `name`: Clay's own record ID, never the CRM's, and no owner and no domain. Look every one up in Audiences by that record ID (Repeat the lookup over `accounts`), read the owner field there, bring them together in one code step, `Owner`, that gives `owner_ids` (`"array"`), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, and different owners hold them. A company without an owner is an empty text and doesn't count; one that couldn't be read is `None` and holds the person, because it may be anybody's. The two steps are below. It isn't proven that Clay lists all of a person's companies in `accounts`, so test someone who is known to have two. The step holds whatever isn't an owner ID, and says what it got. Build refuses `accounts` itself or its IDs as the owner, `accounts[0]` in a pin or in code, one lookup that runs once (by the person's domain, say), a single owner, a **who gets this** for each company, and one that repeats.
+- **People** can have several companies in Clay, each with its own owner. Under a people trigger the person's own fields are in `$.fields`, and `$.accounts` lists companies as `[{ "id": 123456789 }]`, in some runs with a `name`: Clay's own record ID, never the CRM's, and no owner and no domain. Look every one up in Audiences by that record ID (Repeat the lookup over `accounts`), read the owner field there, bring them together in one code step, `Owner`, that gives `owner_ids` (an array, so its `outputSchema` is JSON Schema), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, and different owners hold them. A company without an owner is an empty text and doesn't count; one that couldn't be read is `None` and holds the person, because it may be anybody's. The two steps are below. It isn't proven that Clay lists all of a person's companies in `accounts`, so test someone who is known to have two. The step holds whatever isn't an owner ID, and says what it got. Build refuses `accounts` itself or its IDs as the owner, `accounts[0]` in a pin or in code, one lookup that runs once (by the person's domain, say), a single owner, a **who gets this** for each company, and one that repeats.
 - **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
 - **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
 - **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
@@ -100,7 +112,8 @@ The field here is `sfdc_owner_id`; use the one the plan names, its id and then i
         "fields|fieldsToFilterBy": { "type": "static", "value": ["__entity_id__"] },
         "fields|__entity_id__": { "type": "item", "path": "$.id" } } }],
     "incomingEdges": [{ "sourceNode": "<trigger>" }] },
-  { "name": "Owner", "nodeType": "code", "code": "<owner.py>", "outputSchema": { "owner_ids": "array" },
+  { "name": "Owner", "nodeType": "code", "code": "<owner.py>",
+    "outputSchema": { "type": "object", "properties": { "owner_ids": { "type": "array" } }, "required": ["owner_ids"] },
     "inputSchema": { "type": "object", "properties": {
       "accounts": { "type": "array", "sourceNodeId": "<trigger>", "sourcePath": "$.accounts" },
       "read": { "type": "array", "sourceNodeId": "<Read each company>", "sourcePath": "$.results" } } },

@@ -22,7 +22,7 @@ if (told && existsSync("build.json")) {
   const at = built.nodes.find((n) => n.name === gate)!;
   const was = gw("workflows", "graph", "get", built.workflowId, "--mode", "full").nodes.find((n: { id: string }) => n.id === at.id);
   const before = was.incomingEdges[0].sourceNode as string;
-  const id = gw("workflows", "nodes", "create", built.workflowId, "--input", file("release", { nodeType: "code", name: "Release setting", code, outputSchema: { [input!]: "string" }, incomingEdges: [{ sourceNode: before }] })).nodeId as string;
+  const id = gw("workflows", "nodes", "create", built.workflowId, "--input", file("release", { nodeType: "code", name: "Release setting", code, outputSchema: { [input!]: { type: "string", description: input! } }, incomingEdges: [{ sourceNode: before }] })).nodeId as string;
   const properties = { ...was.inputSchema.properties, [input!]: { type: "string", sourceNodeId: id, sourcePath: `$.${input}` } };
   gw("workflows", "nodes", "update", built.workflowId, at.id, "--input", file("gate", { inputSchema: { type: "object", properties }, incomingEdges: [{ sourceNode: id }] }));
   gw("workflows", "nodes", "get", built.workflowId, at.id);
@@ -62,7 +62,7 @@ function node(name: string, nodeType: string, from: string[], reads: Record<stri
   nodes.push({ id: ids[name]!, name, nodeType });
 }
 const code = (name: string, from: string[], reads: Record<string, string>, outputs: string[], lines: string) =>
-  node(name, "code", from, reads, { code: lines.startsWith("#") ? lines : `def handler(context):\n${lines.split("\n").map((l) => `    ${l}`).join("\n")}\n`, outputSchema: Object.fromEntries(outputs.map((o) => [o, "string"])) });
+  node(name, "code", from, reads, { code: lines.startsWith("#") ? lines : `def handler(context):\n${lines.split("\n").map((l) => `    ${l}`).join("\n")}\n`, outputSchema: Object.fromEntries(outputs.map((o) => [o, { type: "string", description: o }])) });
 /** Rules in order: the first whose comparisons all hold is taken. */
 const rules = (name: string, from: string[], reads: Record<string, string>, all: Record<string, [string, unknown][]>) =>
   node(name, "conditional", from, reads, { conditionalMode: "rules", rulesConditionalConfig: { rules: Object.entries(all).map(([id, items]) => ({ id, name: id, condition: { type: "GroupOp", combinationMode: "And", items: items.map(([k, value]) => ({ type: "BinOp", dataPath: [k], operator: "Equal", value })) } })) } });

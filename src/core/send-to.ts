@@ -3,6 +3,7 @@ import { namesSend } from "../clay/action-reach.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { type BuiltNode, builtNodes, SETTINGS_NODE } from "./open-settings.ts";
+import { inputs } from "./pins.ts";
 import { type GraphEdge, nodeKind, type PlanGraphNode, planGraph } from "./plan-graph.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { isWho, loadReps, ownerKey, WHO_NODE } from "./reps.ts";
@@ -392,13 +393,13 @@ function assigneeOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<st
   const fixed = userOf(d, n);
   if (fixed) return { by: "fixed", value: fixed };
   const taken = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) && n.raw.repTask.assignee.type === "input" ? assigneeInputs(d, n) : [];
-  const pins = taken.map((x) => callsOf(n).calls.flatMap((c) => c.fields.filter((y) => y.key === x))[0]?.straight ?? pinOf(isRecord(n.raw.inputSchema) ? n.raw.inputSchema[x] : null));
+  const pins = taken.map((x) => callsOf(n).calls.flatMap((c) => c.fields.filter((y) => y.key === x))[0]?.straight ?? pinOf(inputs(n.raw)[x]));
   const at = pins.every((p) => p && p.from === pins[0]!.from && p.path === pins[0]!.path) ? pins[0] : null;
   if (!at) return { by: "unknown" };
   const fields = [...new Set([...(d.ownerFields ?? []), ...CRM_OWNERS])].map((x) => x.split(".").at(-1)!);
   const field = `(?:${fields.map(escaped).join("|")})`;
   const read = `(?:(?:\\.get|get_input)\\(\\s*["']${field}["']|\\[\\s*["']${field}["']\\s*\\])`;
-  const isOwners = (p: Pin) => nodes.some((y) => who.has(y.id) && (({ from, path }) => from === p.from && path === p.path)(pinOf(propsOf(y).owner_id) ?? { from: "", path: "" }));
+  const isOwners = (p: Pin) => nodes.some((y) => who.has(y.id) && (({ from, path }) => from === p.from && path === p.path)(pinOf(inputs(y.raw).owner_id) ?? { from: "", path: "" }));
   const follow = (p: Pin, met: ReadonlySet<string>): "id" | "address" | "list-id" | "list-address" | null => {
     if (who.has(p.from)) return ANSWER.test(p.path) ? (p.path.endsWith("_email") ? "list-address" : "list-id") : null;
     const step = nodes.find((y) => y.id === p.from);
@@ -418,7 +419,7 @@ function assigneeOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<st
     const all = [...code.matchAll(new RegExp(`["']${key}["']\\s*:\\s*([^\\n]*)`, "g"))];
     const given = all.length === 1 ? all[0]![1]! : "";
     const input = /^context\.get_input\(\s*["'](\w+)["']\s*\)(?:\s*or\s*(?:""|''|None))?\s*(?:[,}]|$)/.exec(given)?.[1];
-    const from = input ? pinOf(propsOf(step)[input]) : null;
+    const from = input ? pinOf(inputs(step.raw)[input]) : null;
     if (from && (code.match(/\breturn\b/g) ?? []).length === 1) return follow(from, new Set([...met, step.id]));
     return new RegExp(`^[^,}]*${read}`).test(given) || (isOwners(p) && new RegExp(read).test(code)) ? "id" : null;
   };
@@ -516,7 +517,7 @@ interface Value { text: string; owner: boolean; holds?: "owner" | "rep" | "addre
 
 /** A field's value in words, and whether the record's owner is in it: it takes what also feeds WHO_NODE's owner_id, or a path under an owner. */
 function valueOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string>, n: BuiltNode, x: Field, whole: boolean | "short" = false): Value {
-  const owners = nodes.filter((y) => who.has(y.id)).flatMap((y) => { const at = pinOf(propsOf(y).owner_id); return at ? [at] : []; });
+  const owners = nodes.filter((y) => who.has(y.id)).flatMap((y) => { const at = pinOf(inputs(y.raw).owner_id); return at ? [at] : []; });
   const isOwner = (p: Pin) => !who.has(p.from) && (owners.some((o) => o.from === p.from && (o.path === p.path || o.path.startsWith(p.path === "$" ? "$" : `${p.path}.`))) || p.path.split(/[.[\]]+/).some((part) => /^owner/i.test(part)));
   const isRep = (p: Pin) => who.has(p.from) && ANSWER.test(p.path);
   const say = (p: Pin) => {
@@ -542,12 +543,11 @@ function valueOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<strin
   return { text: fixedText(x.key, fixed, whole), owner, ...(!forSecret(x.key) && texts(fixed).some((y) => addressesIn(y).length) ? { holds: "address" as const } : {}) };
 }
 
-const propsOf = (n: BuiltNode): Raw => (isRecord(n.raw.inputSchema) && isRecord(n.raw.inputSchema.properties) ? n.raw.inputSchema.properties : {});
 const pinOf = (v: unknown): Pin | null => (isRecord(v) && typeof v.sourceNodeId === "string" ? { from: v.sourceNodeId, path: String(v.sourcePath ?? "$") } : null);
 
 /** What a step calls, with the fields of each call. `seen` is false when who it writes to isn't in them: an agent chooses by itself. */
 function callsOf(n: BuiltNode): { calls: Call[]; seen: boolean } {
-  const props = propsOf(n);
+  const props = inputs(n.raw);
   const own = Object.entries(props).map(([key, value]): Field => { const at = pinOf(value); return { key, value, pins: at ? [at] : [], straight: at }; });
   const mapped = (config: Raw) => Object.entries(config).map(([key, value]): Field => {
     const bound = isRecord(value) && isRecord(value.sourceBindings) ? value.sourceBindings : {};
@@ -599,11 +599,11 @@ export function shutForSomeone(graph: unknown, gateId: string, ruleId: string, w
 export function asksForSomeone(graph: unknown, gateId: string, e: { rule?: string; isDefault: boolean }, who: string): string[] {
   const gate = builtNodes(graph).find((n) => n.id === gateId);
   if (!gate || !opensForSomeone(gate, e, who)) return [];
-  return Object.entries(propsOf(gate)).filter(([, v]) => { const at = pinOf(v); return at?.from === who && ANSWER.test(at.path); }).map(([k]) => k);
+  return Object.entries(inputs(gate.raw)).filter(([, v]) => { const at = pinOf(v); return at?.from === who && ANSWER.test(at.path); }).map(([k]) => k);
 }
 
 /** Whether a gate's input is what this WHO_NODE step answers. */
-const readsAnswer = (gate: BuiltNode, who: string) => (input: unknown): boolean => { const at = pinOf(propsOf(gate)[String(input)]); return at?.from === who && ANSWER.test(at.path); };
+const readsAnswer = (gate: BuiltNode, who: string) => (input: unknown): boolean => { const at = pinOf(inputs(gate.raw)[String(input)]); return at?.from === who && ANSWER.test(at.path); };
 /** Whether a condition can't be true unless one of these comparisons of send_to is. */
 const needs = (gate: BuiltNode, who: string) => {
   const reads = readsAnswer(gate, who);

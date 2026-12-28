@@ -38,8 +38,8 @@ test("create-account-agent links a new Claygent and wires accountId, readable on
   expect(clay("workflows", "graph", "validate", d.wf).json.valid).toBe(true);
   // Its tasks and prompt are edited on the node; the names Clay keeps, the model and Repeat are not the workflow's to set.
   const update = (change: object) => clay("workflows", "nodes", "update", d.wf, id, "--input", JSON.stringify(change));
-  expect(update({ outputSchema: { owner: "string" } }).code).toBe(0);
-  for (const change of [{ outputSchema: { confidence: "number" } }, { agentModel: "x" }, { listMode: true }]) expect(update(change)).toMatchObject({ code: 2, error: { code: "validation_error" } });
+  expect(update({ outputSchema: { owner: { type: "string", description: "owner" } } }).code).toBe(0);
+  for (const change of [{ outputSchema: { confidence: { type: "number", description: "confidence" } } }, { agentModel: "x" }, { listMode: true }]) expect(update(change)).toMatchObject({ code: 2, error: { code: "validation_error" } });
   expect(clay("workflows", "nodes", "create-account-agent", d.wf, id).error?.message).toContain("already has a linked agent");
   expect(clay("workflows", "nodes", "create-account-agent", d.wf, d.node(code("Code", d.start))).code).toBe(2);
   expect(clay("workflows", "nodes", "create-account-agent", d.wf, "nd_none").code).toBe(6);
@@ -60,12 +60,12 @@ test("under a people trigger the create still succeeds and validation asks for a
 
 test("upgrade-to-account-agent copies the linked agent and leaves the original alone", () => {
   const d = draft();
-  const id = d.node({ nodeType: "agent", name: "Research", agentName: "Researcher", agentPrompt: "Read {{domain}}", outputSchema: { note: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const id = d.node({ nodeType: "agent", name: "Research", agentName: "Researcher", agentPrompt: "Read {{domain}}", outputSchema: { note: { type: "string", description: "note" } }, incomingEdges: [{ sourceNode: d.start }] });
   const [original] = clay("claygents", "list").json.data;
   expect(original).toMatchObject({ name: "Researcher", agentType: null });
   const made = clay("workflows", "nodes", "upgrade-to-account-agent", d.wf, id).json;
   expect(made.accountAgent.id).not.toBe(original.id);
-  expect(d.read(id)).toMatchObject({ agentType: "account", agentClaygentId: made.accountAgent.id, agentPrompt: "Read {{domain}}", outputSchema: { note: "string" } });
+  expect(d.read(id)).toMatchObject({ agentType: "account", agentClaygentId: made.accountAgent.id, agentPrompt: "Read {{domain}}", outputSchema: { note: { type: "string", description: "note" } } });
   expect(clay("claygents", "list").json.data).toEqual([original, expect.objectContaining({ id: made.accountAgent.id, agentType: "account" })]);
   expect(clay("workflows", "nodes", "upgrade-to-account-agent", d.wf, id).error?.message).toContain("already runs");
   expect(clay("workflows", "nodes", "upgrade-to-account-agent", d.wf, d.node({ nodeType: "agent", name: "Bare", incomingEdges: [{ sourceNode: d.start }] })).error?.message).toContain("no linked agent");

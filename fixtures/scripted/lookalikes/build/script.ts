@@ -129,7 +129,7 @@ for (const [key, outcome, edge] of [
     outputEdges = [{ sourceNode: guard, isDefaultRoute: true }, { sourceNode: id }];
   }
   const name = "Run output: " + outcome;
-  const id = node(key + "-output", { name, nodeType: "code", inputSchema: inputs, outputSchema: { status: "string", receipt: "string" },
+  const id = node(key + "-output", { name, nodeType: "code", inputSchema: inputs, outputSchema: { status: { type: "string", description: "status" }, receipt: { type: "string", description: "receipt" } },
     code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id") or ""}\n`, incomingEdges: outputEdges });
   terminals.push({ id, name, nodeType: "code" });
 }

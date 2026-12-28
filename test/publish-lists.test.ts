@@ -329,13 +329,13 @@ const domainOf = (back: string) => ({ type: "string", sourceNodeId: back, source
 const leavesOut: Then = (from, back) => [
   { id: "nd_rule", name: "Cleared by the opt-out list?", nodeType: "conditional", conditionalMode: "rules", inputSchema: { clear: clear(from) }, incomingEdges: [{ sourceNode: from }],
     rulesConditionalConfig: { rules: [{ id: "clear", name: "Not on the list", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["clear"], operator: "True" }] } }] } },
-  { id: "nd_act", name: "Give it back", nodeType: "code", code: 'def handler(context):\n    return {"domain": context.get_input("domain")}\n', outputSchema: { domain: "string" }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: "nd_rule", ruleId: "clear" }] },
+  { id: "nd_act", name: "Give it back", nodeType: "code", code: 'def handler(context):\n    return {"domain": context.get_input("domain")}\n', outputSchema: { domain: { type: "string", description: "domain" } }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: "nd_rule", ruleId: "clear" }] },
   { id: "nd_out", name: "Stopped by the opt-out list", nodeType: "code", code: 'def handler(context):\n    return {"clear": False, "suppressed": context.get_input("suppressed") is True, "reason": context.get_input("reason") or "no answer"}\n',
-    outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string" }, inputSchema: { suppressed: clear(from, "$.suppressed"), reason: { type: "string", sourceNodeId: from, sourcePath: "$.reason" } }, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] },
+    outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" } }, inputSchema: { suppressed: clear(from, "$.suppressed"), reason: { type: "string", sourceNodeId: from, sourcePath: "$.reason" } }, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] },
 ];
 /** A code step after the list step instead. */
 const inCode = (code: string, more: Record<string, unknown> = {}): Then => (from, back) => [
-  { id: "nd_act", name: "Leave them out", nodeType: "code", code, outputSchema: { domain: "string" }, incomingEdges: [{ sourceNode: from }], inputSchema: { clear: clear(from), domain: domainOf(back) }, ...more },
+  { id: "nd_act", name: "Leave them out", nodeType: "code", code, outputSchema: { domain: { type: "string", description: "domain" } }, incomingEdges: [{ sourceNode: from }], inputSchema: { clear: clear(from), domain: domainOf(back) }, ...more },
 ];
 /** One that says itself whom it leaves out. */
 const earlyReturn = inCode('def handler(context):\n    if not context.get_input("clear"):\n        return {"domain": None}\n    return {"domain": context.get_input("domain")}\n');
@@ -373,9 +373,9 @@ async function showingCode<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 const hidden: ListStep = { code: () => undefined, inGroup: true, then: earlyReturn };
-const listStep = (step: Pick<ListStep, "code" | "name" | "inputs">, back: string) => ({ id: "nd_list", name: step.name ?? "[GREENWARE] suppress: customers", nodeType: "code", code: step.code(), inputSchema: step.inputs ?? { email: { type: "string", sourceNodeId: back, sourcePath: "$.email" }, domain: domainOf(back) }, outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" }, incomingEdges: [{ sourceNode: back }] });
+const listStep = (step: Pick<ListStep, "code" | "name" | "inputs">, back: string) => ({ id: "nd_list", name: step.name ?? "[GREENWARE] suppress: customers", nodeType: "code", code: step.code(), inputSchema: step.inputs ?? { email: { type: "string", sourceNodeId: back, sourcePath: "$.email" }, domain: domainOf(back) }, outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" }, key: { type: "string", description: "key" } }, incomingEdges: [{ sourceNode: back }] });
 /** The step before the list step: it returns the one email the list looks up. */
-const finds = (back: string, email = '"reader@" + domain') => ({ id: "nd_who", name: "Find the email", nodeType: "code", code: 'def handler(context):\n    domain = context.get_input("domain") or "new.example"\n    return {"email": EMAIL, "domain": domain}\n'.replace("EMAIL", email), outputSchema: { email: "string", domain: "string" }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: back }] });
+const finds = (back: string, email = '"reader@" + domain') => ({ id: "nd_who", name: "Find the email", nodeType: "code", code: 'def handler(context):\n    domain = context.get_input("domain") or "new.example"\n    return {"email": EMAIL, "domain": domain}\n'.replace("EMAIL", email), outputSchema: { email: { type: "string", description: "email" }, domain: { type: "string", description: "domain" } }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: back }] });
 /** What Gate B says the list looked up, for a list step pinned to that one. */
 const BY = ', by $.email of "Find the email"';
 const ADDED = /^nd_(?:who|list|rule|act|out|fit|odd)$/;
@@ -1705,7 +1705,7 @@ test("a function Greenware can't see all of still gets to Gate B, which says che
     const { play } = await functionAtGateB({ ...holding, ...more, then });
     return { stage: play.stage, errors: play.attempts.at(-1)!.errors, line: listLine(fn)[0]?.text, untested: snapshotOf(f, fn)?.listTests?.untested };
   };
-  const agent = { nodeType: "agent", agentPrompt: "Look the company up", outputSchema: { note: "string" } };
+  const agent = { nodeType: "agent", agentPrompt: "Look the company up", outputSchema: { note: { type: "string", description: "note" } } };
   const table = { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }] };
   const call = { nodeType: "subworkflow_call", subworkflowId: "wf_called" };
   const sending = () => addWorkflow(f, "wf_called", "Their steps", { fn: true, nodes: [sendStep("nd_send", "Send the intro", {})] });
@@ -1752,7 +1752,7 @@ describe("after Verify stopped on a step no test ran", () => {
   const mails = sendStep("nd_odd", "Mail them", { campaign_id: "c1", email: "a@new.example" });
   const mailing: ListStep = { ...holding, email: '"a@old.example" if domain == "old.example" else "reader@" + domain', then: (from, back) => [...leavesOut(from, back), { ...mails, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } as never] };
   /** Gives the people the list stops back instead. A test may run that, and only a row with somebody on the list gets there. */
-  const returning: ListStep = { ...mailing, then: (from, back) => [...leavesOut(from, back), { id: "nd_odd", name: "Give them back", nodeType: "code", code: 'def handler(context):\n    return {"domain": context.get_input("domain")}\n', outputSchema: { domain: "string" }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] }] };
+  const returning: ListStep = { ...mailing, then: (from, back) => [...leavesOut(from, back), { id: "nd_odd", name: "Give them back", nodeType: "code", code: 'def handler(context):\n    return {"domain": context.get_input("domain")}\n', outputSchema: { domain: { type: "string", description: "domain" } }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] }] };
   const at = () => {
     const p = loadPlay(f, fn);
     return [p.stage, p.status];
@@ -2376,7 +2376,7 @@ test("a field is only said to be missing when Clay says what the step gives", ()
   const read = (args: string[]) => ({ exitCode: args.join(" ") in answers ? 0 : 1, json: answers[args.join(" ")] });
   const tool = (actionKey: string) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg", actionKey }] });
   const graph = { summary: { triggers: [{ id: "trg_1", nodeId: "form" }, { id: "trg_2", nodeId: "audience" }, { id: "trg_3", nodeId: "unread" }] }, nodes: [
-    { id: "code", nodeType: "code", outputSchema: { email: "string", person: "object" } }, { id: "bare", nodeType: "code" },
+    { id: "code", nodeType: "code", outputSchema: { type: "object", properties: { email: { type: "string" }, person: { type: "object" } }, required: ["email", "person"] } }, { id: "bare", nodeType: "code" },
     { id: "find", ...tool("find") }, { id: "silent", ...tool("silent") }, { id: "gone", ...tool("gone") },
     { id: "call", nodeType: "subworkflow_call", subworkflowId: "wf_1" }, { id: "lost", nodeType: "subworkflow_call", subworkflowId: "wf_2" },
   ] };

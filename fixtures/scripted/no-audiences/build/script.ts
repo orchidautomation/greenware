@@ -29,7 +29,7 @@ const pick = node("pick", {
   name: "Closest company",
   code: 'def handler(context):\n    found = [c for c in context.get_input("companies") or [] if c.get("domain")]\n    return {"domain": found[0]["domain"] if found else context.get_input("account") or ""}\n',
   inputSchema: { companies: { type: "array", sourceNodeId: sim, sourcePath: "$.result.companies" }, account: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } },
-  outputSchema: { domain: "string" },
+  outputSchema: { domain: { type: "string", description: "domain" } },
   incomingEdges: [{ sourceNode: sim }],
 });
 // One step per list, in a row; the rule after the last one needs every one of them to clear the company.
@@ -40,7 +40,7 @@ for (const [i, name] of lists.entries()) {
     name: `[GREENWARE] suppress: ${name}`,
     code: readFileSync(`.greenware/context/client/suppression/${name}.py`, "utf8"),
     inputSchema: { domain: { type: "string", sourceNodeId: pick, sourcePath: "$.domain" } },
-    outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" },
+    outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" }, key: { type: "string", description: "key" } },
     incomingEdges: [{ sourceNode: checks.at(-1) ?? pick }],
   }));
 }
@@ -55,7 +55,7 @@ const res = node("result", {
   name: "[GREENWARE] result",
   code: 'def handler(context):\n    buyers = context.get_input("buyers") or []\n    return {"domain": context.get_input("domain"), "status": "buyers found" if buyers else "no buyers", "buyers": buyers}\n',
   inputSchema: { domain: checked, buyers: { type: "array", sourceNodeId: ppl, sourcePath: "$.result.people" } },
-  outputSchema: { domain: "string", status: "string", buyers: "array" },
+  outputSchema: { type: "object", properties: { domain: { type: "string" }, status: { type: "string" }, buyers: { type: "array" } }, required: ["domain", "status", "buyers"] },
   incomingEdges: [{ sourceNode: ppl }],
 });
 // Whoever the list didn't clear ends here, with why: a step of its own, so the export never holds them.
@@ -64,7 +64,7 @@ const out = node("stopped", {
   name: "[GREENWARE] stopped by the opt-out list",
   code: 'def handler(context):\n    return {"clear": False, "suppressed": context.get_input("suppressed") is True, "reason": context.get_input("reason") or "no answer"}\n',
   inputSchema: { suppressed: { type: "boolean", sourceNodeId: sup, sourcePath: "$.suppressed" }, reason: { type: "string", sourceNodeId: sup, sourcePath: "$.reason" } },
-  outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string" },
+  outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" } },
   incomingEdges: [{ sourceNode: fit, isDefaultRoute: true }],
 });
 const v = gw("workflows", "graph", "validate", wf);

@@ -252,9 +252,10 @@ export function settingsCode(settings: readonly OwedSetting[]): string {
   ].join("\n");
 }
 
-/** The settings step's outputs, for its outputSchema: all text. */
-export function settingsOutputs(settings: readonly OwedSetting[]): Record<string, "string"> {
-  return Object.fromEntries(settings.flatMap((s) => [[s.name, "string" as const], [missingOutput(s.name), "string" as const]]));
+/** The settings step's outputs, as an outputSchema live Clay takes: all text. */
+export function settingsOutputs(settings: readonly OwedSetting[]): Record<string, { type: "string"; description: string }> {
+  const text = (description: string) => ({ type: "string" as const, description });
+  return Object.fromEntries(settings.flatMap((s) => [[s.name, text(`The value for ${s.name}, or empty`)], [missingOutput(s.name), text(`Why a row that needs ${s.name} is held, or empty`)]]));
 }
 
 export interface BuiltNode {

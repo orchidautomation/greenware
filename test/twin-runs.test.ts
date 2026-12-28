@@ -69,7 +69,7 @@ function lookalikes() {
   const search = (name: string) => d.node({ nodeType: "tool", name, inputSchema: inputs({ domain: pin(d.start, "$.domain") }), tools: action("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: d.start }] });
   const first = search("Search A");
   const second = search("Search B");
-  const dedupe = d.node({ nodeType: "code", name: "Remove duplicates", code: DEDUPE, inputSchema: inputs({ first: pin(first, "$.result.companies", "array"), second: pin(second, "$.result.companies", "array") }), outputSchema: { companies: { type: "array" }, removed: "number" }, incomingEdges: [{ sourceNode: first }, { sourceNode: second }] });
+  const dedupe = d.node({ nodeType: "code", name: "Remove duplicates", code: DEDUPE, inputSchema: inputs({ first: pin(first, "$.result.companies", "array"), second: pin(second, "$.result.companies", "array") }), outputSchema: { type: "object", properties: { companies: { type: "array" }, removed: { type: "number" } }, required: ["companies", "removed"] }, incomingEdges: [{ sourceNode: first }, { sourceNode: second }] });
   const us = d.node({ nodeType: "conditional", name: "US only", conditionalMode: "rules", inputSchema: inputs({ country: pin(d.start, "$.country") }), rulesConditionalConfig: { rules: [rule("us", "country", "Equal", "United States")] }, incomingEdges: [{ sourceNode: dedupe }] });
   const enrich = d.node({ nodeType: "tool", name: "Enrich each", listMode: true, listEntriesRef: { sourceNodeId: dedupe, path: "$.companies" }, listFailureMode: "fail_at_end", tools: action("enrich-company", { domain: { type: "item", path: "$.domain" } }), incomingEdges: [{ sourceNode: us, ruleId: "us" }] });
   const agent = d.node({ nodeType: "agent", name: "Read the deal", incomingEdges: [{ sourceNode: enrich }] });
@@ -81,8 +81,8 @@ function lookalikes() {
     tools: action("upsert-audiences-record", { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["owner"]), "recordFields|owner": ref("{{owner}}") }),
     incomingEdges: [{ sourceNode: live, ruleId: "live" }],
   });
-  const result = d.node({ nodeType: "code", name: "Run output", code: RESULT, inputSchema: inputs({ owner: pin(agent, "$.deal_owner"), results: pin(enrich, "$.results", "array") }), outputSchema: { owner: "string", enriched: "number" }, incomingEdges: [{ sourceNode: live, isDefaultRoute: true }] });
-  const rejected = d.node({ nodeType: "code", name: "Rejected", code: 'def handler(context):\n    return {"status": "skipped:not_us"}\n', inputSchema: inputs({}), outputSchema: { status: "string" }, incomingEdges: [{ sourceNode: us, isDefaultRoute: true }] });
+  const result = d.node({ nodeType: "code", name: "Run output", code: RESULT, inputSchema: inputs({ owner: pin(agent, "$.deal_owner"), results: pin(enrich, "$.results", "array") }), outputSchema: { owner: { type: "string", description: "owner" }, enriched: { type: "number", description: "enriched" } }, incomingEdges: [{ sourceNode: live, isDefaultRoute: true }] });
+  const rejected = d.node({ nodeType: "code", name: "Rejected", code: 'def handler(context):\n    return {"status": "skipped:not_us"}\n', inputSchema: inputs({}), outputSchema: { status: { type: "string", description: "status" } }, incomingEdges: [{ sourceNode: us, isDefaultRoute: true }] });
   return { ...d, first, dedupe, us, enrich, agent, live, write, result, rejected };
 }
 
@@ -146,8 +146,8 @@ test("runs steps lists and filters steps, and runs get --verbose carries their p
 
 test("a step that fails says why, fails its run, and stops what follows; other rows go on", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ n: { type: "number" } }) });
-  const half = d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    print("got", context.get_input("n"))\n    return {"x": 10 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: "number" }, incomingEdges: [{ sourceNode: d.start }] });
-  const typed = d.node({ nodeType: "code", name: "Label", code: 'def handler(context):\n    return {"label": context.get_input("x")}\n', inputSchema: inputs({ x: pin(half, "$.x", "number") }), outputSchema: { label: "string" }, incomingEdges: [{ sourceNode: half }] });
+  const half = d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    print("got", context.get_input("n"))\n    return {"x": 10 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: { type: "number", description: "x" } }, incomingEdges: [{ sourceNode: d.start }] });
+  const typed = d.node({ nodeType: "code", name: "Label", code: 'def handler(context):\n    return {"label": context.get_input("x")}\n', inputSchema: inputs({ x: pin(half, "$.x", "number") }), outputSchema: { label: { type: "string", description: "label" } }, incomingEdges: [{ sourceNode: half }] });
   const [zero, five] = run(d.wf, [{ inputs: { n: 0 } }, { inputs: { n: 5 } }]) as [string, string];
   expect(clay("workflows", "runs", "get", zero, "--nodes")).toMatchObject({ status: "failed", error: expect.stringContaining("Divide: ZeroDivisionError"), nodes: [{ status: "failed", errors: [expect.stringContaining("ZeroDivisionError")] }, { status: "skipped" }] });
   expect(steps(d.wf, five, "--node-id", half)[0]).toMatchObject({ status: "completed", stepOutputs: { x: 2 }, statusDetail: "printed: got 5" });
@@ -157,7 +157,7 @@ test("a step that fails says why, fails its run, and stops what follows; other r
 
 test("a Repeat's failed items fail the step, or are left out with ignore_errors", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
-  const each = d.node({ nodeType: "code", name: "Each", listMode: true, listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, code: 'def handler(context):\n    return {"up": context.item.upper()}\n', outputSchema: { up: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const each = d.node({ nodeType: "code", name: "Each", listMode: true, listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, code: 'def handler(context):\n    return {"up": context.item.upper()}\n', outputSchema: { up: { type: "string", description: "up" } }, incomingEdges: [{ sourceNode: d.start }] });
   const row = [{ inputs: { list: ["a", 1, "b"] } }];
   const [strict] = run(d.wf, row) as [string];
   expect(clay("workflows", "runs", "get", strict).status).toBe("failed");
@@ -175,7 +175,7 @@ test("a Repeat's failed items fail the step, or are left out with ignore_errors"
 
 test("a required output left empty fails its step, except where only a live run could fill it, which the step says", () => {
   const d = draft({ triggerType: "audience_segment", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" }, run_id: { type: "string" } }) });
-  const echo = (name: string, path: string) => d.node({ nodeType: "code", name, code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', inputSchema: inputs({ v: pin(d.start, path) }), outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const echo = (name: string, path: string) => d.node({ nodeType: "code", name, code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', inputSchema: inputs({ v: pin(d.start, path) }), outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
   const receipt = echo("Receipt", "$.run_id");
   const [first] = run(d.wf, [{ recordId: 101 }]) as [string];
   expect(steps(d.wf, first, "--node-id", receipt)[0]).toMatchObject({ status: "completed", statusDetail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
@@ -273,7 +273,7 @@ test("steps the twin can't compute answer the same value for the same input, mar
   const enrich = add("Enrich", "enrich-company", { domain: ref("{{domain}}") });
   const lookup = add("Look up", "lookup-audiences-record", { entity_type: lit("ACCOUNT"), domain: ref("{{domain}}") });
   const suppress = d.node({ nodeType: "tool", name: "Suppress", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: d.start }] });
-  const score = d.node({ nodeType: "agent", name: "Score", agentName: "Scorer", agentPrompt: "Score {{domain}}", outputSchema: { score: { type: "number", minimum: 1, maximum: 5 }, tier: { type: "select", options: '[{"text":"A"},{"text":"B"}]' }, reason: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const score = d.node({ nodeType: "agent", name: "Score", agentName: "Scorer", agentPrompt: "Score {{domain}}", outputSchema: { score: { type: "number", minimum: 1, maximum: 5, description: "score" }, tier: { type: "select", options: '[{"text":"A"},{"text":"B"}]', description: "tier" }, reason: { type: "string", description: "reason" } }, incomingEdges: [{ sourceNode: d.start }] });
   const write = add("Write", "upsert-audiences-record", { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["industry"]), "recordFields|industry": lit("Changed") });
   const rows = clay("workflows", "test-data", "add", d.wf, "--rows", '[{"recordId":101},{"recordId":103}]').data as { id: string }[];
   const start = () => clay("workflows", "test-data", "run", d.wf, "--rows", rows.map((r) => r.id).join(",")).runs.map((r: Json) => r.workflowRunId) as [string, string];
@@ -311,7 +311,7 @@ test("nodes test records its step: --inputs replace, --source-run reuses, --from
 
 test("a workflow function runs its own graph and answers its bound outputs", () => {
   const fn = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
-  const tidy = fn.node({ nodeType: "code", name: "Tidy", code: 'def handler(context):\n    return {"domain": context.get_input("domain").lower()}\n', inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), outputSchema: { domain: "string" }, incomingEdges: [{ sourceNode: fn.start }] });
+  const tidy = fn.node({ nodeType: "code", name: "Tidy", code: 'def handler(context):\n    return {"domain": context.get_input("domain").lower()}\n', inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), outputSchema: { domain: { type: "string", description: "domain" } }, incomingEdges: [{ sourceNode: fn.start }] });
   clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { clean: { type: "string" } } }, outputRefs: { clean: { sourceNodeId: tidy, path: "$.domain" } } }));
   const d = draft({ triggerType: "manual", inputSchema: inputs({ site: { type: "string" } }) });
   const caller = d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ site: pin(d.start, "$.site") }), inputMappingConfig: { domain: ref("{{site}}") }, incomingEdges: [{ sourceNode: d.start }] });
@@ -328,7 +328,7 @@ test("what is simulated says so through a function, a function inside a function
   const wrap = (spec: object, path: string) => {
     const fn = draft(takes);
     const step = fn.node({ inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: fn.start }] });
-    fn.node({ nodeType: "code", name: "After", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: "string" }, incomingEdges: [{ sourceNode: step }] });
+    fn.node({ nodeType: "code", name: "After", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: { type: "string", description: "ok" } }, incomingEdges: [{ sourceNode: step }] });
     clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { companies: { type: "array" } } }, outputRefs: { companies: { sourceNodeId: step, path } } }));
     return { nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") } };
   };
@@ -338,9 +338,9 @@ test("what is simulated says so through a function, a function inside a function
   for (const [spec, depth] of [[similar, 0], [once, 1], [twice, 2]] as const) {
     const d = draft(takes);
     const found = d.node({ inputSchema: inputs({ domain: pin(d.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: d.start }] });
-    const between = d.node({ nodeType: "code", name: "Between", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+    const between = d.node({ nodeType: "code", name: "Between", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: { type: "string", description: "ok" } }, incomingEdges: [{ sourceNode: d.start }] });
     // Its value comes from the search, and its edge from a step that has nothing to do with it.
-    const counted = d.node({ nodeType: "code", name: "Count", code: COUNT, inputSchema: inputs({ companies: pin(found, "$.result.companies", "array") }), outputSchema: { n: "number" }, incomingEdges: [{ sourceNode: between }] });
+    const counted = d.node({ nodeType: "code", name: "Count", code: COUNT, inputSchema: inputs({ companies: pin(found, "$.result.companies", "array") }), outputSchema: { n: { type: "number", description: "n" } }, incomingEdges: [{ sourceNode: between }] });
     const [id] = run(d.wf, [{ inputs: { domain: "northwind.example" } }]) as [string];
     const [source, plain, after] = [found, between, counted].map((node) => steps(d.wf, id, "--node-id", node)[0]!.statusDetail as string | undefined);
     expect([depth, source, after, plain]).toEqual([depth, expect.stringMatching(/simulated result: .* did not run.*Not applied, because the workspace holds nothing to judge locations by/), expect.stringContaining("after a simulated step"), undefined]);
@@ -356,7 +356,7 @@ test("what is simulated says so through a function, a function inside a function
 test("a step real Clay would fail says so on the step that calls it: through functions, a Repeat, a simulated step before it, and a function that fails later", () => {
   const takes = { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) };
   // It reads an input it doesn't declare, so real Clay leaves its required output empty.
-  const blind = { nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("domian")}\n', outputSchema: { v: "string" } };
+  const blind = { nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("domian")}\n', outputSchema: { v: { type: "string", description: "v" } } };
   const similar = { nodeType: "tool", name: "Similar", tools: [{ toolType: "clay_action", actionKey: "find-company-lookalikes-v2", actionPackageId: twinCatalog().actions.find((a) => a.actionKey === "find-company-lookalikes-v2")!.packageId, inputMappingConfig: { company_identifier: ref("{{domain}}") } }] };
   const wrap = (...specs: Json[]) => {
     const fn = draft(takes);
@@ -379,7 +379,7 @@ test("a step real Clay would fail says so on the step that calls it: through fun
     expect({ what, ...shown }).toMatchObject({ what, status, simulatorNote: note, clayWouldFail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
   }
   // A Repeat that ignores errors goes on without the items real Clay would fail, so it is marked only when none is left.
-  const some = { nodeType: "code", name: "Some", code: 'def handler(context):\n    return {"v": "x" if context.item == "a" else None}\n', outputSchema: { v: "string" }, listMode: true };
+  const some = { nodeType: "code", name: "Some", code: 'def handler(context):\n    return {"v": "x" if context.item == "a" else None}\n', outputSchema: { v: { type: "string", description: "v" } }, listMode: true };
   for (const [listFailureMode, list, marked] of [["ignore_errors", ["a", "b"], false], ["ignore_errors", ["b", "c"], true], [undefined, ["a", "b"], true]] as const) {
     const fn = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
     fn.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: fn.start, path: "$.list" }, incomingEdges: [{ sourceNode: fn.start }] });
@@ -394,13 +394,13 @@ test("a step real Clay would fail says so on the step that calls it: through fun
   // What it hands on is what real Clay would: the items that are left, in order.
   const d3 = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
   const kept = d3.node({ ...some, code: some.code.replace('== "a"', '!= "b"'), listFailureMode: "ignore_errors", listEntriesRef: { sourceNodeId: d3.start, path: "$.list" }, incomingEdges: [{ sourceNode: d3.start }] });
-  const counted = d3.node({ nodeType: "code", name: "Count", code: 'def handler(context):\n    return {"n": len(context.get_input("all"))}\n', inputSchema: inputs({ all: pin(kept, "$.results", "array") }), outputSchema: { n: "number" }, incomingEdges: [{ sourceNode: kept }] });
+  const counted = d3.node({ nodeType: "code", name: "Count", code: 'def handler(context):\n    return {"n": len(context.get_input("all"))}\n', inputSchema: inputs({ all: pin(kept, "$.results", "array") }), outputSchema: { n: { type: "number", description: "n" } }, incomingEdges: [{ sourceNode: kept }] });
   const [three] = run(d3.wf, [{ inputs: { list: ["a", "b", "c"] } }]) as [string];
   expect(steps(d3.wf, three, "--node-id", kept, "--parent-only")[0]).toMatchObject({ status: "completed", stepOutputs: { results: [{ v: "x" }, { v: "x" }] }, mapReduceStats: { totalEntries: 3, successCount: 2, failedCount: 1 }, statusDetail: expect.stringMatching(/REAL CLAY WOULD FAIL THIS STEP.*1 of 3 items failed and were left out/) });
   expect(steps(d3.wf, three, "--node-id", counted)[0]!.stepOutputs).toEqual({ n: 2 });
   // Nothing is marked where real Clay would run it too.
   const d = draft(takes);
-  d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
   const [id] = run(d.wf, [{ inputs: { domain: "a.example" } }]) as [string];
   expect(clay("workflows", "runs", "get", id, "--nodes").nodes[0]).not.toHaveProperty("clayWouldFail");
 });
@@ -417,7 +417,7 @@ test("a function that fails after a simulated step says what was simulated", () 
 
 test("runs query counts and pages runs by status, time and batch, and refuses what isn't recorded", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ n: { type: "number" } }) });
-  d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    return {"x": 1 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: "number" }, incomingEdges: [{ sourceNode: d.start }] });
+  d.node({ nodeType: "code", name: "Divide", code: 'def handler(context):\n    return {"x": 1 / context.get_input("n")}\n', inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), outputSchema: { x: { type: "number", description: "x" } }, incomingEdges: [{ sourceNode: d.start }] });
   const [bad, good, last] = run(d.wf, [{ inputs: { n: 0 } }, { inputs: { n: 1 } }, { inputs: { n: 2 } }]) as [string, string, string];
   const query = (q: string, ...rest: string[]) => call("workflows", "runs", "query", "run", "--query", q, ...rest);
   expect(query('select from runs where status = "failed"').json).toMatchObject({ mode: "select", data: [{ id: bad, status: "failed", trigger: { id: d.trigger }, inputFieldCount: 1 }] });
@@ -446,7 +446,7 @@ test("a machine without Python answers not modelled, with a hint, and starts no 
 
 test("a retest of a tool needs only the values that come from the bad run typed, not a setting the step fixes (ORCHID-782)", () => {
   const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
-  const blind = d.node({ nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const blind = d.node({ nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: { type: "string", description: "v" } }, incomingEdges: [{ sourceNode: d.start }] });
   const search = d.node({ nodeType: "tool", name: "Search", inputSchema: inputs({ v: pin(blind, "$.v") }), tools: action("find-similar-companies", { domain: ref("{{v}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: blind }] });
   const [source] = run(d.wf, [{ inputs: { domain: "acme.com" } }]) as [string];
   const test = (from: string, ...typed: string[]) => clay("workflows", "nodes", "test", d.wf, search, "--source-run", from, ...typed).runId as string;
@@ -480,7 +480,7 @@ test("a people trigger gives a person's own fields and the record IDs of their c
   process.env.GW_TWIN_WORKSPACE = "company-owners";
   try {
     const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
-    const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { got: "array" }, incomingEdges: [{ sourceNode: d.start }] });
+    const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { type: "object", properties: { got: { type: "array" } }, required: ["got"] }, incomingEdges: [{ sourceNode: d.start }] });
     const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-in-audiences", { entityType: lit("ACCOUNT"), "fields|fieldsToFilterBy": lit(["__entity_id__"]), "fields|__entity_id__": ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
     const [kofi, lena] = run(d.wf, [{ recordId: 107 }, { recordId: 108 }]) as [string, string];
     const got = (id: string) => steps(d.wf, id, "--node-id", echo)[0]!.stepOutputs.got;
@@ -524,7 +524,7 @@ test("the steps the handoff reference gives for people read every company, and h
     const RILEY = OWNER_ID;
     const SAM = OWNER_ID.replace("1AAA", "2AAA");
     const reps = [RILEY, SAM].map((ownerId, i) => ({ ownerId, name: `Rep ${i}`, email: `rep${i}@acme.example`, status: "active" })) as unknown as Parameters<typeof whoCode>[0];
-    const who = d.node({ nodeType: "code", name: "Who", code: whoCode(reps, false), inputSchema: inputs({ owner_id: pin(ids.Owner!, "$.owner_ids", "array") }), outputSchema: { send_to: "string", reason: "string" }, incomingEdges: [{ sourceNode: ids.Owner! }] });
+    const who = d.node({ nodeType: "code", name: "Who", code: whoCode(reps, false), inputSchema: inputs({ owner_id: pin(ids.Owner!, "$.owner_ids", "array") }), outputSchema: { send_to: { type: "string", description: "send to" }, reason: { type: "string", description: "reason" } }, incomingEdges: [{ sourceNode: ids.Owner! }] });
     // Riley twice; Riley and Sam; Sam and a company without an owner; no company.
     const got = run(d.wf, [105, 104, 106, 108].map((recordId) => ({ recordId }))).map((id) => { const x = steps(d.wf, id, "--node-id", who)[0]!.stepOutputs; return x.send_to || x.reason; });
     expect(got).toEqual([RILEY, expect.stringMatching(/^held: this person's companies have different owners: /), SAM, expect.stringMatching(/^held: no owner was read for this person: /)]);

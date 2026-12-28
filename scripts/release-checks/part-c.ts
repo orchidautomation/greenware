@@ -376,13 +376,13 @@ export class PartC {
     }
     const workflow = (what: string) => this.make(ran, "workflow", this.name(what), ["workflows", "create", "--name", this.name(what), ...this.budget]);
     this.other = await workflow("refused");
-    need(this.clay.run(ran, ["workflows", "nodes", "create", this.other, "--input", JSON.stringify({ nodeType: "code", name: "Nothing starts this", outputSchema: { answer: "string" }, code: 'def handler(context):\n    return {"answer": "none"}\n' })]), "add a step");
+    need(this.clay.run(ran, ["workflows", "nodes", "create", this.other, "--input", JSON.stringify({ nodeType: "code", name: "Nothing starts this", outputSchema: { answer: { type: "string", description: "answer" } }, code: 'def handler(context):\n    return {"answer": "none"}\n' })]), "add a step");
 
     const wf = await workflow("main");
     const { trigger, node: triggerNode, url } = this.webhook(ran, wf, { check: { type: "string" } });
     const step = text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify({
       nodeType: "code", name: "Answer", inputSchema: { type: "object", properties: { check: { type: "string", sourceNodeId: triggerNode, sourcePath: "$.check" } } },
-      outputSchema: { answer: "string" }, code: STEP_CODE, incomingEdges: [{ sourceNode: triggerNode }],
+      outputSchema: { answer: { type: "string", description: "answer" } }, code: STEP_CODE, incomingEdges: [{ sourceNode: triggerNode }],
     })]), "add a step").json).nodeId);
     this.main = { wf, trigger, step, url };
 
@@ -758,11 +758,11 @@ export class PartC {
     const rows = JSON.stringify([{ inputs: { items: ITEMS }, label: "check" }]);
     const each = (trigger: string) => ({
       nodeType: "code", name: "Each item", listMode: true, listEntriesRef: { sourceNodeId: trigger, path: "$.items" }, listFailureMode: "ignore_errors",
-      outputSchema: { got: "string" }, code: `def handler(context):\n    if context.item == "bad":\n        raise ValueError("${MARK}")\n    return {"got": context.item}\n`, incomingEdges: [{ sourceNode: trigger }],
+      outputSchema: { got: { type: "string", description: "got" } }, code: `def handler(context):\n    if context.item == "bad":\n        raise ValueError("${MARK}")\n    return {"got": context.item}\n`, incomingEdges: [{ sourceNode: trigger }],
     });
     const after = (repeat: string) => ({
       nodeType: "code", name: "What comes after", inputSchema: { type: "object", properties: { all: { type: "object", sourceNodeId: repeat, sourcePath: "$" } } },
-      outputSchema: { seen: "string" }, code: 'import json\n\ndef handler(context):\n    return {"seen": json.dumps(context.get_input("all"))}\n', incomingEdges: [{ sourceNode: repeat }],
+      outputSchema: { seen: { type: "string", description: "seen" } }, code: 'import json\n\ndef handler(context):\n    return {"seen": json.dumps(context.get_input("all"))}\n', incomingEdges: [{ sourceNode: repeat }],
     });
     await this.clay.agree([
       ["workflows", "create", "--name", name, ...this.budget], "clay workflows triggers create, estimate-credits and test-data add on it: a webhook, its price, and one made-up row",

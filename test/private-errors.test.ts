@@ -254,7 +254,7 @@ test("a play whose early test had no such column is published, and its README na
     if (ctx.stage !== "build") return r;
     const { workflowId, nodes } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string; nodes: { id: string; name: string }[] };
     const result = nodes.find((n) => n.name === "[GREENWARE] result")!.id;
-    gw("build", "workflows", "nodes", "update", workflowId, result, "--input", JSON.stringify({ code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": "found", "buyers": [], "fit_tier": "A"}\n', outputSchema: { domain: "string", status: "string", buyers: "array", fit_tier: "string" } }));
+    gw("build", "workflows", "nodes", "update", workflowId, result, "--input", JSON.stringify({ code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": "found", "buyers": [], "fit_tier": "A"}\n', outputSchema: { type: "object", properties: { domain: { type: "string" }, status: { type: "string" }, buyers: { type: "array" }, fit_tier: { type: "string" } }, required: ["domain", "status", "buyers", "fit_tier"] } }));
     gw("build", "workflows", "nodes", "get", workflowId, result);
     stoppedEarly("KeyError: 'fit_tier'");
     return r;

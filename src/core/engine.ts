@@ -1457,7 +1457,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
     writeAtomic(join(dir, SETTINGS_FILE), settingsCode(settings));
     parts.push(
       `\n\n## Values a person owes\n\n${settings.map((s) => `- \`${s.name}\` (${s.kind}${s.required ? "" : ", optional"}): ${s.what}. ${s.value === null ? "Empty: only they can supply it" : "Supplied"}`).join("\n")}\n\n` +
-      `Greenware wrote \`${SETTINGS_FILE}\` in the play folder. Create one code step named exactly \`${SETTINGS_NODE}\` with that code unchanged and this outputSchema (every field a string): \`${JSON.stringify(settingsOutputs(settings))}\`. The engine compares it with the draft.\n`,
+      `Greenware wrote \`${SETTINGS_FILE}\` in the play folder. Create one code step named exactly \`${SETTINGS_NODE}\` with that code unchanged and this outputSchema: \`${JSON.stringify(settingsOutputs(settings))}\`. The engine compares it with the draft.\n`,
     );
   }
   const later = readAsLaunch(f, play).filter((x) => !x.done && !x.setting);

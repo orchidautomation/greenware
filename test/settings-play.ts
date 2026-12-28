@@ -56,10 +56,10 @@ export const buildSettings = (f: () => Factory, edit: { code?: string; skip?: bo
   }
   const graph = gw("workflows", "graph", "get", built.workflowId, "--mode", "full");
   const trigger = graph.nodes.find((n: { name: string }) => n.name === "Find similar companies").incomingEdges[0].sourceNode;
-  const id = gw("workflows", "nodes", "create", built.workflowId, "--input", JSON.stringify({ nodeType: "code", name: SETTINGS_NODE, code, outputSchema: { review_channel: "string", review_channel_missing: "string" }, incomingEdges: [{ sourceNode: trigger }] })).nodeId;
+  const id = gw("workflows", "nodes", "create", built.workflowId, "--input", JSON.stringify({ nodeType: "code", name: SETTINGS_NODE, code, outputSchema: { review_channel: { type: "string", description: "review channel" }, review_channel_missing: { type: "string", description: "review channel missing" } }, incomingEdges: [{ sourceNode: trigger }] })).nodeId;
   const pin = (o: string) => ({ type: "string", sourceNodeId: id, sourcePath: `$.${o}` });
   const reader = gw("workflows", "nodes", "create", built.workflowId, "--input", JSON.stringify({
-    nodeType: "code", name: "Pick channel", inputSchema: { type: "object", properties: { channel: pin("review_channel"), why: pin("review_channel_missing") } }, outputSchema: { outcome: "string" },
+    nodeType: "code", name: "Pick channel", inputSchema: { type: "object", properties: { channel: pin("review_channel"), why: pin("review_channel_missing") } }, outputSchema: { outcome: { type: "string", description: "outcome" } },
     code: 'def handler(context):\n    why = context.get_input("why")\n    return {"outcome": why or "routed"}', incomingEdges: [{ sourceNode: id }],
   })).nodeId;
   gw("workflows", "graph", "get", built.workflowId, "--mode", "full");

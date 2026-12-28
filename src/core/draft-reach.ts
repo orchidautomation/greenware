@@ -6,6 +6,7 @@ import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, node
 import { nodeFingerprint } from "./graph-diff.ts";
 import { columnCall, httpCall, testBodyOf } from "./http-step.ts";
 import { lookupAddress } from "./lookup-address.ts";
+import { inputs as inputsOf } from "./pins.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -1292,7 +1293,7 @@ export function routeTests(graph: unknown, from: string, to: string): RouteTest[
   return (way?.routes ?? []).filter((e) => e.from === from && e.to === to).map((e) => {
     const gate = way!.draft.byId.get(from);
     const read = !!gate && rulesOf(gate).length > 0;
-    const props = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+    const props = gate ? Object.keys(inputsOf(gate)) : [];
     const inputs = [...new Set(read ? checksOf(way!, e).map((c) => c.input) : props)];
     const isFixed = (x: string) => !!gate && fixedInput(gate, x, way!.draft) !== undefined;
     return { ...(e.rule ? { rule: e.rule } : {}), isDefault: e.isDefault, shut: way!.blocked(e), read, fixed: inputs.filter(isFixed), row: inputs.filter((x) => !isFixed(x)) };
@@ -1317,7 +1318,7 @@ export function rulesInOrder(graph: unknown, gateId: string): { id: string; to: 
 /** What the code of a conditional reads: its inputs, without those it never asks for when that can be told. */
 export function codeReads(graph: unknown, gateId: string): string[] {
   const gate = wayThrough(graph, null, NOTHING_FIXED)?.draft.byId.get(gateId);
-  const inputs = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+  const inputs = gate ? Object.keys(inputsOf(gate)) : [];
   const code = gate ? str(gate.code) : "";
   const ASKS = /\bcontext\.get_input\(\s*(["'])(\w+)\1/g;
   // Any other use of `context` than asking for one input by name, or taking a route, could read them all.

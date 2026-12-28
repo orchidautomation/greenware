@@ -13,6 +13,7 @@ import { canonical } from "./integrity.ts";
 import { BUILT_GRAPH } from "./built-graph.ts";
 import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
+import { inputs } from "./pins.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { type Compared, compareCompanies } from "./person-companies.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -935,7 +936,7 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
     else if (r.versions[at + 1] && Date.parse(r.versions[at + 1]!.at) < Date.parse(startedAt)) errors.push(`"${n.name}" holds an earlier version of the client's rep list. Copy ${where} into the step again`);
     else hashes.add(hash);
     if (!isWho(n.name) || trustsList(code)) continue;
-    const pin = ((n.raw.inputSchema as { properties?: { crm?: { sourceNodeId?: unknown; sourcePath?: unknown } } } | undefined)?.properties)?.crm;
+    const pin = inputPins(n).crm;
     const lookup = nodes.find((x) => x.id === pin?.sourceNodeId);
     if (!lookup || pin?.sourcePath !== "$" || actionsOf(lookup).length !== 1 || !USER_LOOKUPS.has(actionsOf(lookup)[0]!)) errors.push(`"${n.name}" doesn't get the CRM's own answer: pin its input crm to the whole output ($) of the step that looks look_up of "${FIND_NODE}" up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'; HubSpot: hubspot-find-owner), with nothing in between`);
   }
@@ -961,10 +962,11 @@ const ONE_COMPANY = /(?:^|\.)accounts(?:\[\d+\]|\.\d+)(?=\.|\[|$)/;
 /** All of them, or something of each: Clay's own record IDs of the companies, and at most their names. */
 const ALL_COMPANIES = /(?:^|\.)accounts(?=$|\.|\[\*?\])/;
 type Pin = { type?: unknown; sourceNodeId?: unknown; sourcePath?: unknown };
+const inputPins = (n: BuiltNode) => inputs(n.raw) as Record<string, Pin | null | undefined>;
 /** What a step reads by its pins: its inputs, or one of them, and the list it repeats over. */
 const pinsOf = (n: BuiltNode, only?: string): Pin[] => {
   const list = n.raw.listMode === true ? (n.raw.listEntriesRef as { sourceNodeId?: unknown; path?: unknown } | null | undefined) : undefined;
-  return [...Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).flatMap(([name, x]) => (x && (!only || name === only) ? [x] : [])), ...(list && !only ? [{ sourceNodeId: list.sourceNodeId, sourcePath: list.path }] : [])];
+  return [...Object.entries(inputPins(n)).flatMap(([name, x]) => (x && (!only || name === only) ? [x] : [])), ...(list && !only ? [{ sourceNodeId: list.sourceNodeId, sourcePath: list.path }] : [])];
 };
 /** Steps that only hand on what they got: none of them can find out who owns a company. */
 const ONLY_PASS = new Set(["code", "merge", "conditional", "collect", "fork", "join", "delay"]);
@@ -991,7 +993,7 @@ const ONE_OF = String.raw`\s*(?:\[\s*(?:-?\d+|:\s*1)\s*\]|\.pop\()`;
 function oneInCode(n: BuiltNode): string | null {
   if (nodeKind(n.type) !== "code" || typeof n.raw.code !== "string") return null;
   const code = n.raw.code.replace(/^\s*#.*$/gm, "");
-  const lists = Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).flatMap(([name, x]) => (x?.type === "array" || (typeof x?.sourcePath === "string" && ALL_COMPANIES.test(x.sourcePath)) ? [name] : []));
+  const lists = Object.entries(inputPins(n)).flatMap(([name, x]) => (x?.type === "array" || (typeof x?.sourcePath === "string" && ALL_COMPANIES.test(x.sourcePath)) ? [name] : []));
   const key = `["'](?:${[...new Set(["accounts", ...lists])].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})["']`;
   // The list as it is read, also with something in its place when there is none.
   const given = String.raw`(?:\w+|\))(?:(?:\.get_input|\.get)\(\s*${key}[^()\n]*\)|\[\s*${key}\s*\])`;
@@ -1038,7 +1040,7 @@ function onePerPerson(graph: unknown, nodes: readonly BuiltNode[], who: readonly
   const twice = who.filter((_, i) => behind.some((x, j) => i !== j && [...behind[i]!].some((id) => x.has(id))));
   if (twice.length) errors.push(`${and(twice.map((n) => `"${n.name}"`))} both decide who gets the same person, so one person could go to two reps. Bring the owners of all the person's companies together, and give them to one "${WHO_NODE}" as a list`);
   const isList = (n: BuiltNode): boolean => {
-    const pin = (n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties?.owner_id;
+    const pin = inputPins(n).owner_id;
     if (pin?.type !== "array") return false;
     // What the step it comes from says it gives. A path into a list, or a step that says nothing, can't be told.
     const from = nodes.find((x) => x.id === pin.sourceNodeId);
@@ -1232,7 +1234,7 @@ async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs:
   const takes = builtNodes(graph).flatMap((n) => {
     const list = n.raw.listMode === true ? (n.raw.listEntriesRef as { path?: unknown } | null | undefined)?.path : undefined;
     if (typeof list === "string" && all.test(list)) return [{ id: n.id, input: "entries", from: (n.raw.listEntriesRef as { sourceNodeId?: unknown }).sourceNodeId }];
-    const [input, pin] = Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).find(([, x]) => typeof x?.sourcePath === "string" && all.test(x.sourcePath)) ?? [];
+    const [input, pin] = Object.entries(inputPins(n)).find(([, x]) => typeof x?.sourcePath === "string" && all.test(x.sourcePath)) ?? [];
     return input ? [{ id: n.id, input, from: pin!.sourceNodeId }] : [];
   });
   const asks = [...runs].flatMap(([row, run]) => takes.filter((x) => byNode.get(x.id)?.has(row)).map((x) => ({ row, run, ...x })));

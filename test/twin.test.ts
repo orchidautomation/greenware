@@ -84,7 +84,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
   test("every edit takes a snapshot; test-data seeds real-origin rows and runs report credits", () => {
     t = tempFactory();
     const { wf, cond } = buildMinimal();
-    const reject = c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Reject", code: 'def handler(context):\n    return {"outcome": "rejected"}', outputSchema: { outcome: "string" }, incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]).json.nodeId as string;
+    const reject = c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Reject", code: 'def handler(context):\n    return {"outcome": "rejected"}', outputSchema: { outcome: { type: "string", description: "outcome" } }, incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]).json.nodeId as string;
     expect(c(["workflows", "snapshots", "list", wf]).json.data.length).toBe(4);
     const seeded = c(["workflows", "test-data", "seed", wf]).json.data;
     expect(seeded.every((r: { origin: string }) => ["csv", "record", "search", "ai"].includes(r.origin))).toBe(true);
