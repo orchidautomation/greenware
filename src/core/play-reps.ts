@@ -1062,7 +1062,7 @@ function namesField(n: BuiltNode, field: string): boolean {
 }
 /** What Gate B says when the draft doesn't show that it reads the owner where the plan says, or null. */
 export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
-  const unseen = play.deliverable === "workflow" ? snapshotOf(f, play)?.ownerFieldUnseen : undefined;
+  const unseen = play.deliverable === "workflow" ? shownSnapshot(f, play)?.ownerFieldUnseen : undefined;
   return unseen?.length ? `Greenware can't tell from the draft that it reads a record's owner from ${and(unseen)}: no step names that field. Look at who gets the tested rows before you say yes` : null;
 }
 
@@ -1087,7 +1087,7 @@ function promisedForLeft(f: Factory, play: PlayState): string | null {
 }
 /** Gate B's first lines on each rep task that gives an owner's work to that owner, where the play promised something else for one who left. */
 export function leftOwnerLines(f: Factory, play: PlayState): string[] {
-  const tasks = play.deliverable === "workflow" ? (snapshotOf(f, play)?.sends ?? []).filter((x) => x.assignee?.by === "owner") : [];
+  const tasks = play.deliverable === "workflow" ? (shownSnapshot(f, play)?.sends ?? []).filter((x) => x.assignee?.by === "owner") : [];
   const promised = tasks.length ? promisedForLeft(f, play) : null;
   if (!promised) return [];
   return tasks.map((x) => `"${x.step}" doesn't do what was planned for an owner who left. ${upper(promised)}. This task goes to the owner that "${(x.assignee as { step: string }).step}" gives, who may be the one who left. To change it: gw reject ${refString(play)} --gate B --to plan --comment ${quoteArg(inOneLine(`"${x.step}": give the work to whom the rep list names, in Slack or the CRM`))}`);
