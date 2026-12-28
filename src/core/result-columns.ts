@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILT_GRAPH } from "./built-graph.ts";
+import { fieldsOf } from "./pins.ts";
 
 /**
  * What the README says is in deliverables/results.csv, on the one line Document writes for it:
@@ -16,8 +17,5 @@ export function declaredOutputs(dir: string, nodeId: string): string[] {
   const path = join(dir, BUILT_GRAPH);
   if (!existsSync(path)) return [];
   const graph = JSON.parse(readFileSync(path, "utf8")) as { nodes?: { id?: unknown; outputSchema?: unknown }[] };
-  const schema = (graph.nodes?.find((n) => n.id === nodeId)?.outputSchema ?? {}) as Record<string, unknown>;
-  // Clay takes a JSON schema, or a plain map of field to type.
-  const json = schema.type === "object" || (typeof schema.properties === "object" && schema.properties !== null);
-  return Object.keys((json ? schema.properties : schema) ?? {});
+  return Object.keys(fieldsOf(graph.nodes?.find((n) => n.id === nodeId)?.outputSchema));
 }

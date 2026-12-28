@@ -36,11 +36,13 @@ export function pins(node: Raw): Pin[] {
   walk(node, "");
   return out;
 }
+/** Whether a step's schema is flat fields and not JSON Schema. A flat field may itself be named `properties`: then it has a type of its own. */
+export const isFlat = (schema: Raw): boolean => schema.type !== "object" && !(isRecord(schema.properties) && typeof schema.properties.type !== "string");
 /** The fields of a step's schema, in either form Clay takes: JSON Schema's `properties`, or flat fields, which are the schema itself. */
 export function fieldsOf(schema: unknown): Raw {
   if (!isRecord(schema)) return {};
-  if (isRecord(schema.properties)) return schema.properties;
-  return schema.type === "object" ? {} : schema;
+  if (isFlat(schema)) return schema;
+  return isRecord(schema.properties) ? schema.properties : {};
 }
 /** The named inputs of a step. */
 export const inputs = (node: Raw): Raw => fieldsOf(node.inputSchema);

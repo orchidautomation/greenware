@@ -2,17 +2,19 @@ import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { codeReads, routeTests } from "../src/core/draft-reach.ts";
+import { schemaOf } from "../src/clay/twin-simulate.ts";
+import { codeReads, fixedField, routeTests } from "../src/core/draft-reach.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { returnNode } from "../src/core/function-contracts.ts";
 import { idleLists, listVerdicts } from "../src/core/held-lists.ts";
 import { settingsOutputs } from "../src/core/open-settings.ts";
+import { fieldsOf } from "../src/core/pins.ts";
 import { WHO_OUTPUTS } from "../src/core/reps.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // The two forms live Clay takes for a step's inputSchema and outputSchema: flat fields, each with a type and a
-// description, and JSON Schema. Its refusals below are what CLI 1.39.0 answered to `workflows nodes create`.
+// description, and JSON Schema. Its refusals below are what CLI 1.39.0 answered to `workflows nodes create` and `nodes update`.
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -36,6 +38,7 @@ test("simulated Clay takes and refuses the schemas of a step as live Clay does, 
   const taken = [
     { outputSchema: { answer: { type: "string", description: "the answer" } } },
     { outputSchema: { type: "object", properties: { answer: { type: "string" } } } },
+    { inputSchema: { q: { type: "string" } } },
   ];
   const TYPES = '"string"|"number"|"boolean"|"email"|"url"|"select"';
   const refused: [object, string][] = [
@@ -49,6 +52,25 @@ test("simulated Clay takes and refuses the schemas of a step as live Clay does, 
   for (const [fields, why] of refused) {
     for (const r of [create(fields), update(id, fields)]) expect([fields, r.code, r.error]).toEqual([fields, 2, expect.objectContaining({ code: "validation_error", message: `Validation failed: ${why}` })]);
   }
+});
+
+test("a flat field named `properties` is a field, and JSON Schema's own `properties` are the fields", () => {
+  const own = { properties: { type: "string", description: "what they own" }, domain: { type: "string", description: "domain" } };
+  expect(Object.keys(fieldsOf(own))).toEqual(["properties", "domain"]);
+  expect(schemaOf(own)).toEqual({ properties: own, required: ["properties", "domain"] });
+  // JSON Schema that leaves its own type out, also with a field named `type`.
+  const full = { properties: { type: { type: "string" }, properties: { type: "string" } } };
+  for (const schema of [full, { type: "object", ...full }]) {
+    expect(fieldsOf(schema)).toEqual(full.properties);
+    expect(schemaOf(schema)).toEqual({ properties: full.properties, required: [] });
+  }
+  const { create } = writer();
+  expect(create({ outputSchema: own }).code).toBe(0);
+  expect(create({ outputSchema: { ...own, domain: "string" } }).error.message).toBe("Validation failed: [outputSchema.domain] Invalid input: expected object, received string");
+  // A pin under that name is read like any other.
+  const pinned = { sourceNodeId: "set", sourcePath: "$.properties" };
+  const graph = (inputSchema: object) => ({ nodes: [{ id: "set", nodeType: "code", code: 'def handler(context):\n    return {"properties": "fixed"}' }, { id: "x", nodeType: "code", code: "x", inputSchema }] });
+  for (const inputSchema of [{ properties: { type: "string", ...pinned } }, { type: "object", properties: { properties: { type: "string", ...pinned } } }]) expect(fixedField(graph(inputSchema), graph(inputSchema).nodes[1]!, "properties")).toBe("fixed");
 });
 
 /** The JSON object that starts at `at`. */
@@ -75,8 +97,6 @@ test("every step schema gw shows an agent is one Clay takes", () => {
   shown.push({ at: "the reps step", key: "outputSchema", schema: WHO_OUTPUTS }, { at: "the settings step", key: "outputSchema", schema: settingsOutputs([setting]) });
   for (const stage of ["prompts/stages/build.md", "prompts/stages/function-build.md", "knowledge/synthesis/07-handoffs-graph.md"]) for (const key of ["inputSchema", "outputSchema"]) expect(shown.some((x) => x.at.startsWith(stage) && x.key === key)).toBe(true);
   const { create } = writer();
-  // Nobody has seen live Clay take a flat input without a description, so an example of one is JSON Schema.
-  expect(shown.filter((x) => x.key === "inputSchema" && x.schema.type !== "object").map((x) => x.at)).toEqual([]);
   expect(shown.map((x) => [x.at, create({ [x.key]: x.schema }).error?.message ?? null])).toEqual(shown.map((x) => [x.at, null]));
 });
 

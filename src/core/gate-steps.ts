@@ -13,6 +13,7 @@ import { type LiveStep, liveSteps, type Off, onlyLive } from "./made-guard.ts";
 import { lostLines } from "./spent-record.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { clayPassing, type Passing } from "./passing.ts";
+import { inputs } from "./pins.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
@@ -286,8 +287,7 @@ function holdsOf(body: Raw): string[] {
   if (isRecord(body.repTask)) {
     const to = isRecord(body.repTask.assignee) ? body.repTask.assignee : {};
     if (to.type !== "input" && (typeof to.userId === "string" || typeof to.userId === "number")) out.push(`the rep task goes to the Clay user ${oneLineOf(String(to.userId))}`);
-    const inputs = isRecord(body.inputSchema) ? (isRecord(body.inputSchema.properties) ? body.inputSchema.properties : body.inputSchema) : {};
-    for (const [name, x] of Object.entries(inputs)) if (isRecord(x) && typeof x.sourcePath === "string") out.push(`the rep task takes ${keyWords(name)} from ${oneLineOf(x.sourcePath)}`);
+    for (const [name, x] of Object.entries(inputs(body))) if (isRecord(x) && typeof x.sourcePath === "string") out.push(`the rep task takes ${keyWords(name)} from ${oneLineOf(x.sourcePath)}`);
     const named = refers(body.repTask);
     if (named.length) out.push(`the rep task names ${named.join(", ")}`);
   }

@@ -134,6 +134,15 @@ test("a call written as a command, or a method in an input's value, choices or e
   for (const node of [input({ value: "GET" }), input({ enum: ["GET", "HEAD"] })]) expect([node, does(node)]).toEqual([node, "reads"]);
 });
 
+test("a step's flat inputs are read as JSON Schema's are", () => {
+  const pinned = { type: "string", sourceNodeId: "tn", sourcePath: "$.x" };
+  for (const fields of [{ method: { type: "string", description: "POST or GET" } }, { url: pinned }, { method: { type: "string", default: "PUT" } }, { method: pinned }, { properties: pinned }, { body: { type: "string", description: 'such as {"mode":"test"}' } }]) {
+    const [full, flat] = [http(GET, { inputSchema: { type: "object", properties: fields } }), http(GET, { inputSchema: fields })];
+    expect([fields, httpCall(flat, "http-api-v2"), testBodyOf(flat)]).toEqual([fields, httpCall(full, "http-api-v2"), testBodyOf(full)]);
+  }
+  expect(reads(http(GET, { inputSchema: { method: { type: "string", description: "POST or GET" }, url: pinned } }))).toBe(true);
+});
+
 test('a body that says "mode": "test" is told as it is written, and nothing else is', () => {
   const says = (more: object) => testBodyOf(http({ ...GET, ...more }));
   expect(says({ body: lit('{"mode":"test","email":"{{email}}","count":{{count}}}') })).toBe('"mode": "test"');

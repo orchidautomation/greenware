@@ -87,6 +87,23 @@ test("the Slack play: both gates say who gets each message, and Build passes the
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
 });
 
+test("a play whose steps have flat inputs gets the same lines at Gate B as with JSON Schema", async () => {
+  const extra = [repTask('pin(who, "$.send_to_email")'), { name: "Email the prospect", gets: "the prospect, in to", spec: tool("send-email", MAIL, DOMAIN, `to: ref("{{domain}}"), subject: lit("Hello")`) }];
+  const lines = async (swaps: [string, string, string][]) => {
+    const { atB, built } = await toGateB({ task: false, extra, swaps });
+    const graph = JSON.parse(readFileSync(join(playDir(t.f, REF), "build", "graph.json"), "utf8")) as { nodes: { inputSchema?: { type?: unknown } }[] };
+    const forms = new Set(graph.nodes.flatMap((n) => (n.inputSchema ? [n.inputSchema.type === "object" ? "full" : "flat"] : [])));
+    const all = gateReviewLines(t.f, built, "B").map((l) => l.text);
+    t.cleanup(); rmSync(fixture, { recursive: true });
+    return { forms: [...forms], atB, all };
+  };
+  const full = await lines([]);
+  const flat = await lines([["build/script.ts", '"--input", file(n, spec)', '"--input", file(n, spec.inputSchema ? { ...spec, inputSchema: (spec.inputSchema as { properties: object }).properties } : spec)']]);
+  expect([full.forms, flat.forms]).toEqual([["full"], ["flat"]]);
+  expect(flat.atB).toEqual(full.atB);
+  expect(flat.all).toEqual(full.all);
+});
+
 test("the Salesforce play: the task goes to the rep's own CRM user, and Build passes the first time", async () => {
   const task: Extra = { name: "Create the task", gets: "rep", spec: tool("create-object", SALESFORCE, `send_to: pin(who, "$.send_to")`, `object_type: lit("Task"), "object_fields|OwnerId": ref("{{send_to}}"), "object_fields|Subject": lit("Review this account")`) };
   const { atA, atB, lines } = await toGateB({ slack: false, extra: [task] });

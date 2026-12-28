@@ -6,7 +6,7 @@ import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, node
 import { nodeFingerprint } from "./graph-diff.ts";
 import { columnCall, httpCall, testBodyOf } from "./http-step.ts";
 import { lookupAddress } from "./lookup-address.ts";
-import { inputs as inputsOf } from "./pins.ts";
+import { fieldsOf, inputs as inputsOf } from "./pins.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -973,7 +973,8 @@ function placesOf(body: Raw, is: (key: string) => boolean): { mapped: unknown[];
         if (is(key) && isRecord(x) && (x.sourceNodeId !== undefined || x.sourcePath !== undefined)) out.pins.push(x);
       } else {
         if (is(key)) out.elsewhere = true;
-        walk(x, key);
+        if (key === "inputSchema") walk(fieldsOf(x), "properties");
+        else walk(x, key);
       }
     }
   };

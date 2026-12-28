@@ -599,6 +599,12 @@ test("who gets it is read the same from flat inputs as from JSON Schema", () => 
   const owner = [...base(), dm(pin("own", "$.owner_email"))];
   expect(check(owner)).toContain("takes recipient from the record's owner");
   expect(check(flat(owner))).toBe(check(owner));
+  // One address for every row, from a step that fixes it.
+  const boss = node("set", "code", "Settings", [into("own")], {}, { code: 'def handler(context):\n    return {"to": "boss@demo.example"}' });
+  const all = [...right, boss, { ...mail({ t: pin("set", "$.to") }, { to: ref("{{t}}"), subject: lit("Hello") }), id: "second", name: "Second send" }];
+  const says = { "Second send": "the prospect, in to" };
+  expect(check(all, says)).toContain("always sends to `$.to` of \"Settings\" in to, whatever the row, and the plan says the prospect gets it");
+  expect(check(flat(all), says)).toBe(check(all, says));
 });
 
 test("the steps printed in the knowledge file pass Build as they stand, and only an active rep comes out of them", () => {

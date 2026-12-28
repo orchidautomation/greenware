@@ -13,7 +13,7 @@ import { canonical } from "./integrity.ts";
 import { BUILT_GRAPH } from "./built-graph.ts";
 import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
-import { inputs } from "./pins.ts";
+import { fieldsOf, inputs } from "./pins.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { type Compared, compareCompanies } from "./person-companies.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -1045,8 +1045,7 @@ function onePerPerson(graph: unknown, nodes: readonly BuiltNode[], who: readonly
     // What the step it comes from says it gives. A path into a list, or a step that says nothing, can't be told.
     const from = nodes.find((x) => x.id === pin.sourceNodeId);
     const name = /^\$\.(\w+)$/.exec(String(pin.sourcePath))?.[1];
-    const gives = from && name ? (from.raw.outputSchema as Record<string, unknown> | undefined) : undefined;
-    const says = gives && ((gives.properties as Record<string, unknown> | undefined)?.[name!] ?? gives[name!]);
+    const says = from && name ? fieldsOf(from.raw.outputSchema)[name] : undefined;
     return says === undefined || says === "array" || (says as { type?: unknown } | null)?.type === "array";
   };
   for (const n of [...who, ...nodes.filter((x) => x.name === FIND_NODE)]) {
