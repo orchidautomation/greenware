@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
@@ -182,6 +183,18 @@ export function recordedLiveItself(f: Factory, ref: PlayRef): string | undefined
   } catch {
     return undefined;
   }
+}
+
+/** Puts what is true now of this very draft being live in place of what the review said of it, and nothing when it isn't. */
+export function rewriteLiveItself(f: Factory, ref: PlayRef, itself?: string): void {
+  const file = join(playDir(f, ref), LIVE_FILE);
+  let rest: Record<string, unknown> = { checkedAt: nowIso() };
+  try {
+    rest = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    // Gone or damaged: only what is known now is written.
+  }
+  writeJson(file, { ...rest, itself });
 }
 
 /** The siblings gateBLiveNote last found (display only; empty when it found none or could not check). */

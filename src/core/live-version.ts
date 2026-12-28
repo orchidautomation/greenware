@@ -41,6 +41,9 @@ export function liveAfterRefusal(f: Factory, play: PlayState): { live: string } 
 /** How the stop starts when somebody published the workflow in Clay before Gate B was decided (next.ts reads it). */
 export const LIVE_ALREADY = "A version of this workflow is live in Clay already";
 
+/** How Gate B's review starts the line that says a yes publishes nothing, because the draft it is about is live already. */
+export const LIVE_ITSELF = "this draft is live in Clay already";
+
 /**
  * What is live of the workflow Gate B is about, for the person to hear before they say yes. `live`: a version Publish
  * would stop at, because it puts nothing over one. `same`: the very draft they decide on, so a yes only records it.
@@ -54,7 +57,7 @@ export function liveAtGateB(f: Factory, play: PlayState): { live: string } | { u
   if ("unread" in now) return { unread: `whether somebody published the workflow already (${now.unread})` };
   if (!now.snapshotId) return null;
   const edits = goLiveEdits(f, play);
-  if (now.snapshotId === snap.snapshotId && typeof edits !== "string" && !edits.length) return { same: `this draft is live in Clay already: somebody published it there (${snap.workflowId} at snapshot ${now.snapshotId}). Approving puts it on record and publishes nothing again` };
+  if (now.snapshotId === snap.snapshotId && typeof edits !== "string" && !edits.length) return { same: `${LIVE_ITSELF}: somebody published it there (${snap.workflowId} at snapshot ${now.snapshotId}). Approving puts it on record and publishes nothing again` };
   return { live: `${LIVE_ALREADY}: ${snap.workflowId} at snapshot ${now.snapshotId}. Somebody published it in Clay, and this play has no record of it. gw never publishes over a live version` };
 }
 

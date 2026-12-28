@@ -1161,6 +1161,8 @@ export const Approval = z.object({
   })).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "named", "unreadable"])) })).optional(),
+  /** Gate B: the review said the draft was live in Clay already and a yes publishes nothing. Publish then only puts it on record, and never sends one (ORCHID-794). */
+  onlyRecords: z.literal(true).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

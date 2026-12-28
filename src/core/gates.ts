@@ -58,10 +58,10 @@ import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredRev
 import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive, publishProblem } from "./live-lists.ts";
 import { leftByConversion } from "./conversion.ts";
-import { leftByPublish, liveAtGateB, liveWaysOn } from "./live-version.ts";
+import { leftByPublish, LIVE_ITSELF, liveAtGateB, liveWaysOn } from "./live-version.ts";
 import { isDeleted } from "./way-on.ts";
 import { goLiveEdits } from "./golive.ts";
-import { describeSibling, liveSiblingsAtGateB, recordedLiveSiblings } from "./live-workflows.ts";
+import { describeSibling, liveSiblingsAtGateB, recordedLiveItself, recordedLiveSiblings, rewriteLiveItself } from "./live-workflows.ts";
 import { changedDecisions, changedParts, MAP_SAYS, mostAtGate, numbersAtGate, shownAtGate, shownChanged } from "./shown.ts";
 import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSincePlan, howToCount } from "./decided.ts";
 import { numbersAtGateB } from "./plan-audiences.ts";
@@ -290,6 +290,7 @@ export interface GateReview {
  * Read the gate once. The files come first, so one that changes while the list is read gives a hash no approval matches.
  * At Gate A the hash holds what a yes covers too: missing test data, a risk, a filter in Clay can change while every file stays the same.
  * At Gate B it holds the numbers of the plan's audiences, which are counted again on the way there.
+ * There it also holds whether the review says that a yes publishes nothing, so a yes to that never counts for one that would.
  * At both it holds what the client's audience map says of whom the play leaves out, but not what it says of other plays (ORCHID-746).
  * At both it holds the client's decisions: a yes says nothing about one the person made after the review they read. An
  * approval on record is bound to `gateHash` alone, so a later decision never ends one that was applied.
@@ -301,8 +302,10 @@ function readGate(f: Factory, ref: PlayRef, gate: "A" | "B"): GateReview {
   const decided = decidedNow(f, ref.client);
   const audiences = gate === "B" ? numbersAtGateB(f, loadPlay(f, ref)) : {};
   const map = audienceMapAtGate(f, loadPlay(f, ref), gate);
-  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : []), ...(Object.keys(audiences).length ? [`plan audiences\n${canonical(audiences)}`] : []), ...(map.print ? [`audience map\n${map.print}`] : [])];
-  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files: fp.files, list, covers, decided, audiences, map };
+  const itself = gate === "B" ? recordedLiveItself(f, ref) : undefined;
+  const files = itself ? { ...fp.files, "live-workflows.json": sha256([itself]) } : fp.files;
+  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : []), ...(Object.keys(audiences).length ? [`plan audiences\n${canonical(audiences)}`] : []), ...(map.print ? [`audience map\n${map.print}`] : []), ...(itself ? [`live already\n${itself}`] : [])];
+  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files, list, covers, decided, audiences, map };
 }
 
 /** A review for a person to read. Only one that was `printed` in full counts as shown to them. */
@@ -2469,6 +2472,30 @@ function refuseUnaudited(f: Factory, play: PlayState): void {
   if (problem) throw new FactoryError(`Gate B: nothing was approved, because ${auditProblemLine(problem)}`);
 }
 
+/** Whether Gate B told the person that the draft is live already, so that a yes publishes nothing. */
+const saidLiveItself = (f: Factory, play: PlayState): boolean => !!recordedLiveItself(f, play)?.startsWith(LIVE_ITSELF) || !!play.statusMessage?.includes(LIVE_ITSELF);
+
+/**
+ * The refusal of a yes to "a yes publishes nothing", when that isn't so any more or Clay doesn't say. The review and the
+ * play's message say what is true now before it is thrown, so whoever looks next, on any screen, decides on that.
+ */
+function notLiveItself(f: Factory, state: PlayState, d: GateDecision, live: Exclude<ReturnType<typeof liveAtGateB>, { same: string }>): FactoryError {
+  const unsure = live && "unread" in live ? `${LIVE_ITSELF}, as gw last saw it: when you approved, Clay didn't say whether it still is. Approving looks again: while it is live, a yes puts it on record and publishes nothing again. When it isn't, nothing is approved` : undefined;
+  rewriteLiveItself(f, state, unsure);
+  const said = state.statusMessage?.split(" · ").flatMap((x) => (x.includes(LIVE_ITSELF) ? (unsure ? [unsure] : []) : [x])).join(" · ");
+  savePlay(f, { ...loadPlay(f, state), statusMessage: said });
+  const why = `Gate B: nothing was approved. The review said that ${LIVE_ITSELF} and that approving publishes nothing again`;
+  if (live && "live" in live) return new FactoryError(`${why}, and that isn't so any more. ${live.live}. ${liveWaysOn(state, "approve again")}`);
+  const now = live ? `, and Clay didn't confirm ${live.unread}. Approve again once Clay answers.` : ". Clay shows no version live now, so a yes would publish it.";
+  try {
+    const review = reviewInRefusal(f, state, "B");
+    const command = approveCommand(f, state, "B", { ...d, ...noStandards(f, state, d).flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
+    return new FactoryError([`${why}${now}`, "The review now:", ...asOnScreen(gateReviewLines(f, state, "B", review)), `If that is what you want: ${command}`].join("\n"));
+  } catch {
+    return new FactoryError(`${why}${now} The review says so now: gw show ${refString(state)}`);
+  }
+}
+
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
@@ -2765,9 +2792,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
+  let onlyRecords = false;
   if (d.gate === "B" && d.decision === "approved") {
     // The play may have waited here for days, and somebody can have published it in Clay since.
     const live = liveAtGateB(f, state);
+    onlyRecords = saidLiveItself(f, state);
+    if (onlyRecords && !(live && "same" in live)) throw notLiveItself(f, state, d, live);
     if (live && !("same" in live)) {
       throw new FactoryError("live" in live
         ? `Gate B: nothing was approved. ${live.live}. ${liveWaysOn(state, "approve again")}`
@@ -2854,6 +2884,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    onlyRecords: d.recorded ? d.recorded.onlyRecords : onlyRecords || undefined,
     uncheckedCalls,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,

@@ -1141,6 +1141,10 @@ function recordLive(f: Factory, play: PlayState): void {
   if (approval && yes?.lists) rememberListCheck(f, play.client, { workflowId, version: live.publishedSnapshotId, lists: yes.lists }, yes.why, approval.by, approval.at);
 }
 
+/** Why a yes given on "a yes publishes nothing" is asked again: the draft it was to put on record isn't what is live. */
+const yesOnlyRecords = (live: string | null): string =>
+  `Publish came back and published nothing: when you approved, this draft was live in Clay already and your yes only put it on record. ${live ? `Clay shows snapshot ${live} live now` : "Clay shows no version live now, so another yes publishes it"}`;
+
 function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
@@ -1248,6 +1252,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.
   const before = readWorkflow();
   if (typeof before === "string") return { ok: false, error: before };
+  if (approval?.onlyRecords && (edits.length || before.publishedSnapshotId !== snap.snapshotId)) return { ok: false, backToGateB: true, error: yesOnlyRecords(before.publishedSnapshotId) };
   if (goesLive && before.publishedSnapshotId === goesLive) {
     if (!edits.length) return recordApproved(before, null, true);
     const back = readBackPublished(f, play, snap.workflowId, edits);

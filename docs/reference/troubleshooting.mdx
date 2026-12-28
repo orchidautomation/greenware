@@ -1978,6 +1978,17 @@ asked. Unpublish it in Clay, then gw retry acme/lookalikes-01. To keep that vers
 
 When the version that is live is the very draft Gate B is about, and nothing changes at go-live, the review says "This draft is live in Clay already". Approving then puts it on record and publishes nothing again.
 
+A yes to that review never publishes. When you approve, gw reads Clay again:
+
+- **Still live:** it goes on record.
+- **Somebody unpublished it meanwhile:** nothing is approved. gw prints the review as it is now, and the command that publishes the draft if that is what you want:
+  ```txt
+  Gate B: nothing was approved. The review said that this draft is live in Clay already and that approving publishes nothing again. Clay shows no version live now, so a yes would publish it.
+  ```
+- **Clay doesn't answer:** nothing is approved. Approve again once it does.
+
+If it is unpublished between your yes and Publish, Publish sends nothing and the play comes back to Gate B: "Publish came back and published nothing: when you approved, this draft was live in Clay already and your yes only put it on record."
+
 If Clay can't be read, nothing is approved: "couldn't confirm" or "didn't confirm" whether somebody published the workflow already. `gw retry`, or approve again.
 
 ### "Clay says the draft can't be published, so Gate B wasn't asked"
