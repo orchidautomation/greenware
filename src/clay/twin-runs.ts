@@ -731,8 +731,8 @@ function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: F
 /** What a lookup in Audiences answers rests on Clay's published skills, not on a run anybody has seen. */
 const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run of it is recorded. Its published skills say that it returns `records`, each with `fields` by display name and an `id`, that every field given has to match, and that no match is an empty list. The rest is the simulator's own: it refuses a call that doesn't list its fields in fields|fieldsToFilterBy, a blank value finds nobody, capitals and spaces around a value don't count, every record that matches comes back up to the limit, and a blank field is there as null";
 
-/** A record's own ID as a field to look it up by: `__entity_id__` in Clay's schema of the action, read on 2026-12-27. */
-const OWN_ID = new Set(["__entity_id__", "id"]);
+/** A record's own ID as a field to look it up by, in Clay's schema of the action, read on 2026-12-27. It has no field `id`. */
+const OWN_ID = "__entity_id__";
 
 /** Clay's own Look up in Audiences. Its inputs and the range of its limit are recorded (recorded-handoff-actions.json, `readings`). */
 function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outcome {
@@ -746,9 +746,9 @@ function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outc
   const by = lookupByIssue(inputs[AUDIENCE_LOOKUP.by], Object.keys(inputs));
   if (by) return { error: by };
   const wanted = Object.entries(inputs).filter(([k]) => k.startsWith("fields|") && k !== AUDIENCE_LOOKUP.by).map(([k, v]) => [k.slice("fields|".length), String(v ?? "").trim().toLowerCase()] as const);
-  const unknown = wanted.map(([id]) => id).filter((id) => !OWN_ID.has(id) && !names.has(id));
+  const unknown = wanted.map(([id]) => id).filter((id) => id !== OWN_ID && !names.has(id));
   if (unknown.length) return { error: `${quote(unknown)} ${unknown.length > 1 ? "are" : "is"} not a field of ${entity} in this workspace` };
-  const held = (r: { id: number; fields: Fields }, id: string) => String((OWN_ID.has(id) ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
+  const held = (r: { id: number; fields: Fields }, id: string) => String((id === OWN_ID ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
   const hits = RECORDS[entity].filter((r) => wanted.every(([id, v]) => v !== "" && held(r, id) === v));
   const records = hits.slice(0, limit).map((r) => ({ fields: { id: r.id, ...Object.fromEntries([...names].map(([id, name]) => [name, r.fields[id] ?? null])) } }));
   return { output: { success: true, result: { records }, simulatorAssumption: LOOKUP_ASSUMED }, notes: [`read from this workspace's stored ${entity}${hits.length > limit ? `; ${hits.length - limit} more matched than the limit of ${limit} lets through` : ""}`] };
