@@ -2889,7 +2889,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const key = need(p.positional[1], "decision key (e.g. outreach.sequencer)");
     const value = need(p.text() || undefined, "decision value");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
-    if (!(await addressesKept(f, cid, [value], { nothing: `${key} wasn't decided`, again: `gw client decide ${cid} ${key} "<the same words>"${typedAgain(p)}`, vouched }))) return 1;
+    if (!(await addressesKept(f, cid, [value], { nothing: `${key} wasn't decided`, again: `gw client decide ${cid} ${key}${typedAgain(p)} "<the same words>"`, vouched }))) return 1;
     const d = decide(f, cid, { key, value, note: p.str("note"), vouched, entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");

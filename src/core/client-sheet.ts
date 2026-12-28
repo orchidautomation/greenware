@@ -625,12 +625,14 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
   for (const text of typed) {
     const line = lineNamed(text);
     if (mine.has(line)) continue;
+    // An owner the page has no line for: said before the address is asked about, because no yes would put them here.
+    const [address] = line.startsWith("reps.") ? [...addressesIn(text), ...contactDetails(text, domain ? [domain] : [])] : [];
+    if (address) throw new AddressLineError(`The page has no line "${/^\s*([^\s=:]+)/.exec(text)![1]}" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps ${clientId}`, addressesIn(text));
     refuseLineAddress(f, clientId, line, text);
     // A rule holds no address at all; a decision or a value may be about the client's own domain.
     const [email] = /^(?:rules\.)?decision\.|^fields\./.test(line) ? [] : emailsIn(text);
     if (email) throw new CorrectionError(noEmail(clientId, email));
     const [contact] = contactDetails(text, domain ? [domain] : []);
-    if (contact && /^\s*reps\./i.test(text)) throw new CorrectionError(`The page has no line "${/^\s*([^\s=:]+)/.exec(text)![1]}" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps ${clientId}`);
     if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files go into git when you commit the factory. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }
