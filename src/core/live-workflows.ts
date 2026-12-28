@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
@@ -149,18 +150,19 @@ const LIVE_FILE = "live-workflows.json";
 /**
  * Gate B's check, run when the play reaches the gate: the result goes to live-workflows.json (what `gw show`
  * and the next-step hint read, so they never call Clay) and a line for the gate's status message. Approving
- * checks again, so this file is only ever a display.
+ * checks again, so this file is only ever a display. `itself`: that this very draft is live already (liveAtGateB).
  */
-export function gateBLiveNote(f: Factory, ref: PlayRef): string {
+export function gateBLiveNote(f: Factory, ref: PlayRef, itself?: string): string {
   const file = join(playDir(f, ref), LIVE_FILE);
+  const own = itself ? ` · ${itself}` : "";
   try {
     const siblings = liveSiblingsAtGateB(f, ref);
-    writeJson(file, { checkedAt: nowIso(), siblings });
-    if (!siblings.length) return "";
-    return ` · still live next to this one: ${siblings.map(describeSibling).join("; ")}. Unpublish in Clay, or approve with ${siblings.map((s) => `--ack-live ${s.id}`).join(" ")}`;
+    writeJson(file, { checkedAt: nowIso(), siblings, itself });
+    if (!siblings.length) return own;
+    return `${own} · still live next to this one: ${siblings.map(describeSibling).join("; ")}. Unpublish in Clay, or approve with ${siblings.map((s) => `--ack-live ${s.id}`).join(" ")}`;
   } catch (e) {
-    writeJson(file, { checkedAt: nowIso(), error: (e as Error).message });
-    return ` · ${(e as Error).message}`;
+    writeJson(file, { checkedAt: nowIso(), error: (e as Error).message, itself });
+    return `${own} · ${(e as Error).message}`;
   }
 }
 
@@ -171,6 +173,28 @@ function siblingsChecked(f: Factory, ref: PlayRef): boolean {
   } catch {
     return false;
   }
+}
+
+/** What gateBLiveNote last knew of this very draft being live already (display only). */
+export function recordedLiveItself(f: Factory, ref: PlayRef): string | undefined {
+  try {
+    const { itself } = JSON.parse(readFileSync(join(playDir(f, ref), LIVE_FILE), "utf8")) as { itself?: unknown };
+    return typeof itself === "string" ? itself : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Puts what is true now of this very draft being live in place of what the review said of it, and nothing when it isn't. */
+export function rewriteLiveItself(f: Factory, ref: PlayRef, itself?: string): void {
+  const file = join(playDir(f, ref), LIVE_FILE);
+  let rest: Record<string, unknown> = { checkedAt: nowIso() };
+  try {
+    rest = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    // Gone or damaged: only what is known now is written.
+  }
+  writeJson(file, { ...rest, itself });
 }
 
 /** The siblings gateBLiveNote last found (display only; empty when it found none or could not check). */

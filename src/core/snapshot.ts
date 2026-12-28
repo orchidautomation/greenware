@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { conversionLost } from "./conversion.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { readable, readFile, sha256 } from "./fsutil.ts";
 import { gateReplan } from "./gate-replan.ts";
@@ -110,6 +111,8 @@ export function snapshotWayBack(f: Factory, ref: PlayRef): string {
     const { does, command } = recordAgain(f, ref);
     return `${does}: ${command}`;
   }
+  const lost = stage === "publish" ? conversionLost(f, loadPlay(f, ref)) : null;
+  if (lost) return lost;
   if (stage === "publish" && !isGateApproved(f, ref, "A")) return `Gate A's approval doesn't count any more either, so the play is planned again, and Build then records a new one: gw reopen ${name} --gate A --comment "plan it again and record the draft"`;
   if (stage === "publish") return `Build records it again: gw reopen ${name} --gate B --comment "build it again and record the draft"`;
   if (stage === "build" || stage === "verify" || stage === "audit") return `Build records it again: gw retry ${name} --from build`;

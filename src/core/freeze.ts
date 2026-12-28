@@ -247,7 +247,8 @@ export class DraftUnread extends FactoryError {}
  */
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref), lists = true): string[] {
   const drift = readDrift(f, ref, stage, snap, lists);
-  if (!drift.length || !drift.every((x) => /^cannot read /i.test(x))) return drift;
+  // Clay's "no such thing" (exit 6) is an answer: what was deleted doesn't come back with another try.
+  if (!drift.length || !drift.every((x) => /^cannot read /i.test(x) && !x.includes("exit 6)"))) return drift;
   throw notRead(ref, stage, drift.join("; "));
 }
 

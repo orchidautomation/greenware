@@ -44,7 +44,11 @@ import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendin
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { type EarlierPublish, earlierPublish } from "./earlier-publish.ts";
-import { WENT_LIVE } from "./live-version.ts";
+import { LIVE_ALREADY, WENT_LIVE } from "./live-version.ts";
+import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
+import { checkedItems, sourceKnown } from "./check.ts";
+import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-record.ts";
+import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
@@ -83,6 +87,12 @@ export type NextAction =
   | "retry"
   | "record_todo"
   | "resolve_call"
+  /** End the play: the step when it can't finish, once the person has looked in Clay; else only ever beside another way on. */
+  | "stop"
+  /** Stop what runs now that nobody approved, before anything else is decided about it. */
+  | "pause"
+  /** See what runs in Clay: a pause or a resume of a finished play didn't get through. */
+  | "check"
   | "answer"
   | "supply_list"
   | "rule"
@@ -95,8 +105,6 @@ export type NextAction =
   /** This play can't go on; the same words start another. */
   | "new_play"
   | "logs"
-  /** End the play: only ever beside another way on. */
-  | "stop"
   | "resume"
   /** Sign the client in to Clay again: the step it holds up is the first alternative. */
   | "login"
@@ -212,7 +220,7 @@ export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): 
 
 function commandsIn(play: PlayState, message: string): string[] {
   const ref = refString(play);
-  return [...message.matchAll(/\bgw (?:(retry)\b(?:(?: [\w-]+\/[\w-]+)?( --looked \w+))?|(reopen)(?: [\w-]+\/[\w-]+)?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value (?:"[^"]*"|'[^']*')| --no-value)?|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].filter((m) => (/^gw (?:retry|reopen) ([\w-]+\/[\w-]+)/.exec(m[0])?.[1] ?? ref) === ref).map((m) =>
+  return [...message.matchAll(/\bgw (?:(retry)\b(?:(?: [\w-]+\/[\w-]+)?( --looked \w+))?|(reopen)(?: [\w-]+\/[\w-]+)?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value (?:"[^"]*"|'[^']*')| --no-value)?|client resolve-call \S+ \S+ (?:did-not-happen|happened|"<[^"]*>")|client login [\w-]+)/g)].filter((m) => (/^gw (?:retry|reopen) ([\w-]+\/[\w-]+)/.exec(m[0])?.[1] ?? ref) === ref).map((m) =>
     m[1] ? `gw retry ${ref}${m[2] ?? ""}` : m[3] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] && PLAIN_WORDS.test(m[5]) ? m[5] : '"<what to re-check>"'}` : m[0]);
 }
 
@@ -228,6 +236,8 @@ function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
   if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play) || (OWED_STOP.test(play.statusMessage ?? "") && earlierPublish(f, play))) return n;
   const gone = approvalGone(f, play);
   if (gone && (gone.edited || gone.command === n.command)) return n;
+  // Stopping what runs unapproved, or ending a play that can't finish, is wayOnStep's: the text names those too, and they come first.
+  if (n.action === "pause" || n.action === "stop") return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command) || c.includes(" --looked "))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -298,6 +308,105 @@ function goesOnAfterWait(f: Factory, play: PlayState, w: PlayWait, reason: strin
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
 }
 
+/** Whether `gw pause` ran on this play and wasn't undone. What it couldn't stop it said itself, so asking for it again gets nobody on. */
+function pausedOnce(f: Factory, play: PlayState): boolean {
+  try {
+    const was = standingPause(f, play);
+    return was !== null && !was.resuming;
+  } catch {
+    return false;
+  }
+}
+
+/** That gw paused it while another version was live than the one on record now, as gw resume says from what Clay shows. */
+function pausedOnOther(play: PlayState, was: PauseRecord): string {
+  const now = play.wentLive;
+  const then = was.states.find((x) => x.workflowId === now?.workflowId)?.publishedSnapshotId;
+  return !now || !then || then === now.snapshotId ? "" : `. When gw paused it, another version was live in Clay (snapshot ${then}); the approved one is snapshot ${now.snapshotId}, and gw resume lists what differs`;
+}
+
+/** The step of a finished play that gw pause still has stopped, or that a pause or resume left half-way: it is live, and what runs is a person's to say. */
+export function pausedStep(f: Factory, play: PlayState): Next | null {
+  if (play.status !== "done") return null;
+  const ref = refString(play);
+  try {
+    const was = standingPause(f, play);
+    if (was && !isStopped(was)) {
+      const ways: Next[] = [
+        { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "when all of it should run: it starts what is still paused" },
+        { action: "pause", command: pauseCommand(play), needsHuman: true, reason: "when none of it should run" },
+      ];
+      return { action: "check", command: `gw check ${play.client}`, needsHuman: true, reason: `published, and ${partOfIt(play.client, was)}`, alternatives: ways };
+    }
+    // The last gw check found it running all the same, which the inbox says.
+    if (was && checkedItems(f, play.client).some((x) => x.key === `drift:${ref}:unpaused`)) return null;
+    return was && { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: `published, and still paused by gw's record (${was.by}, ${was.pausedAt.slice(0, 10)}): nothing starts it until the user resumes it${pausedOnOther(play, was)}` };
+  } catch (e) {
+    return { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `published, and whether it is still paused can't be told: ${cut((e as Error).message, 300)}` };
+  }
+}
+
+/** The step after a stop at Publish that neither a retry nor a rebuild of this draft gets past (way-on.ts). */
+function wayOnStep(f: Factory, play: PlayState, msg: string): Next | null {
+  const said = msg.replace(/^Publish: /, "");
+  if (msg.includes(DELETED)) {
+    const workflow = said.slice(0, said.indexOf(` ${DELETED}`));
+    return { action: "reopen", command: buildAgain(play), needsHuman: true, reason: `${workflow} ${DELETED}: the user reopens Gate B, Build makes it again, and they approve again`, ...(msg.includes(endPlay(play)) ? { alternatives: [{ action: "stop" as const, command: endPlay(play), needsHuman: true, reason: "when nothing should run in its place: it ends the play" }] } : {}) };
+  }
+  const made = msg.includes(CANT_TELL) && /gw client resolve-call \S+ \S+ happened/.exec(msg)?.[0];
+  if (made) {
+    return {
+      action: "resolve_call",
+      command: made,
+      needsHuman: true,
+      reason: `${cut(said.split(". Nothing was recorded")[0]!, 400)}. Only the user says so, once they have looked in Clay; then gw retry records it`,
+      alternatives: [
+        { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: it reads Clay first" },
+        { action: "stop", command: endPlay(play), needsHuman: true, reason: "when that function isn't this play's: it ends the play" },
+      ],
+    };
+  }
+  if (msg.includes(MADE_BEFORE)) {
+    return {
+      action: "retry",
+      command: `gw retry ${refString(play)}`,
+      needsHuman: true,
+      reason: `${cut(said.split(". Nothing is sent")[0]!, 400)}. Only the user can delete it, in Clay, when it shouldn't be used: once they have, retry goes on`,
+      alternatives: [{ action: "stop", command: endPlay(play), needsHuman: true, reason: "when that function should stay: it ends the play" }],
+    };
+  }
+  // Build made this group, and somebody took it apart: a retry only finds it gone again.
+  const group = msg.includes("The tested function group isn't in ") && /gw reopen \S+ --gate B --comment "[^"]*"/.exec(msg)?.[0];
+  if (group) return { action: "reopen", command: group, needsHuman: true, reason: `${cut(said.split(". Nothing was published")[0]!, 400)}: the user reopens Gate B, Build makes it again, and they approve again`, alternatives: [{ action: "stop", command: endPlay(play), needsHuman: true, reason: "when what they made of it in Clay should stay: it ends the play" }] };
+  // It runs now, whatever they decide about it, so stopping it comes first.
+  if (msg.includes(pauseCommand(play))) {
+    const what = cut(said.split(/\. (?:gw recorded nothing|Nothing was recorded)/)[0]!, 400);
+    const reopen = msg.includes(NEVER_SHOWN) && /gw reopen \S+ --gate B --comment "[^"]*"/.exec(msg)?.[0];
+    const goesOn = reopen
+      ? { action: "reopen" as const, command: reopen, needsHuman: true, reason: "once the user has unpublished it in Clay: Build makes it again, and they approve again" }
+      : { action: "retry" as const, command: `gw retry ${refString(play)}`, needsHuman: true, reason: "once the user has unpublished it in Clay, or put it right there: it reads Clay first" };
+    const ends = { action: "stop" as const, command: endPlay(play), needsHuman: true, reason: "when that version should stay: it ends the play" };
+    const once = reopen
+      ? `${what}. Only the user can unpublish it, in Clay: once they have, they reopen Gate B, Build makes it again, and they approve again`
+      : `${what}. Only the user can unpublish it, in Clay, or put it right there: once they have, retry goes on`;
+    return pausedOnce(f, play)
+      ? { ...goesOn, reason: once, alternatives: [ends] }
+      : { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `${what}. It runs like that now, so the user pauses it first`, alternatives: [goesOn, ends] };
+  }
+  if (msg.includes(CANT_FINISH)) {
+    // What is live that nobody approved comes first, whole: the rest may be cut.
+    const left = leftOf(said)?.replace(/: delete (it|them) in Clay if /, ": only the user can delete $1, in Clay, if ");
+    return {
+      action: "stop",
+      command: endPlay(play),
+      needsHuman: true,
+      reason: `${left ? `${oneLine(left)}. ` : ""}${cut(said.split(new RegExp(`\\.+ ${NOTHING_DONE}`))[0]!, 400)}. ${CANT_FINISH}, so the user ends it: the way on is a new play`,
+      alternatives: [{ action: "new_play", command: newPlay(play), needsHuman: true, reason: "to have it built again, once this one is ended" }],
+    };
+  }
+  return null;
+}
+
 const SIGNATURE = /failed signature verification/;
 /** Why an approved play at Publish has no approval that counts, before anything else is said about it, and what a person runs. */
 export function approvalGone(f: Factory, play: PlayState): { problem: string; command: string; edited: boolean; gate: "A" | "B" } | null {
@@ -349,7 +458,8 @@ const PUBLISHES = "A gw retry before that publishes the play: gw then approves t
 function settleFirst(play: PlayState, first: EarlierPublish): Next {
   const retry: Next = { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: true, reason: "when a version is live, or once every such publish is recorded: it reads Clay first. Run before that, it publishes again" };
   if (first.record) return { action: "resolve_call", command: first.record, needsHuman: true, reason: `${first.why}. Only the user records that nothing went live, once they have looked; then gw retry publishes`, alternatives: [retry] };
-  return { ...retry, reason: `${first.why}. ${first.undecided ? `Only the user can deny it. ${PUBLISHES}` : "Once the user has settled that, retry publishes what Gate B approved"}` };
+  if (first.undecided) return { ...retry, reason: `${first.why}. Only the user can deny it. ${PUBLISHES}` };
+  return { ...retry, reason: `${first.why}. Once the user has settled that, retry publishes what Gate B approved` };
 }
 
 /** Whether a run of the play is under way, so that there is nothing to say before it starts. */
@@ -840,7 +950,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_B_FILES),
         };
       }
-      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/.test(msg)) {
+      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze|gw published nothing now(?:: |; inspect the draft in Clay, then )gw reopen /.test(msg)) {
         return {
           action: "reopen",
           command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`,
@@ -851,7 +961,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       if (gone && OWED_STOP.test(msg)) return goneStep(f, play, gone);
       const owes = owedAtPublish(f, play);
-      if (owes) return owes;
+      // What Clay shows live, or shows deleted, comes before a value: that one is asked for once this is settled.
+      if (owes && !wayOnStep(f, play, msg)) return owes;
       if (play.stage === "publish" && OWED_STOP.test(msg)) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
@@ -883,7 +994,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (says) {
         return { action: "reopen", command: says, needsHuman: true, reason: msg.replace(/^Publish: /, "").replace(`: ${says}`, ""), review: existing(f, play, GATE_B_FILES) };
       }
-      const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
+      // An older gw stopped at a conversion without an answer and asked for a new approval; gw retry looks for the function now.
+      const looks = buildsFunction(play.deliverable) && conversionOnRecord(f, play);
+      const unconfirmed = play.status === "blocked" && play.stage === "publish" && !looks ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
         return {
           action: "reopen",
@@ -961,12 +1074,14 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, ["golive.md"]),
         };
       }
-      if (play.status === "blocked" && msg.includes(WENT_LIVE)) {
+      const ending = play.status === "blocked" && play.stage === "publish" ? wayOnStep(f, play, msg) : null;
+      if (ending) return ending;
+      if (play.status === "blocked" && (msg.includes(WENT_LIVE) || msg.includes(NOT_APPROVED) || msg.includes(LIVE_ALREADY))) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,
           needsHuman: true,
-          reason: `${cut(msg.replace(/^Publish: /, "").split(". Unpublish it")[0]!, 400)}. Only the user can unpublish it, in Clay: once they have, retry goes on. To keep that version instead, end this play with gw stop`,
+          reason: `${cut(msg.replace(/^Publish: /, "").split(/\. (?:gw recorded nothing|Unpublish it)/)[0]!, 400)}. Only the user can unpublish it, in Clay: once they have, retry goes on. To keep that version instead, end this play with gw stop`,
         };
       }
       const said = msg.replace(/^Publish: /, "");
@@ -1000,8 +1115,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         if (saidWhatClayShows(f, play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: SAID_IT };
         return {
           ...lookFirst,
-          reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
-          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }],
+          reason: `${cut(said.split(/\. If no (?:version of it went live|function was made)/)[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }, { action: "stop", command: endPlay(play), needsHuman: true, reason: "when they can't tell what became of it: it ends the play" }],
         };
       }
       if (atPublish && (msg.includes(UNDECIDED) || /^Publish: Clay approval \S+ is pending/.test(msg))) {
@@ -1143,14 +1258,23 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "retired":
       return { action: "none", command: null, needsHuman: false, reason: `retired: its Clay resources were cleaned up and nothing resumes it. Start a new play (gw idea ${play.client} "<idea>"); gw retire ${ref} --confirm finishes any cleanup still pending` };
-    case "done":
+    case "done": {
+      const paused = pausedStep(f, play);
+      if (paused) return paused;
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
-      if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
-      if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
+      if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: `published reusable function; read published.json for the function ID${sourceSaid(f, play)}` };
+      if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: `published function registered as a routine; read published.json for the routine and function IDs${sourceSaid(f, play)}` };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing and paidNotHere if they are there" };
       const results = exportCommands(f, play);
       return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${results.length ? `; results: ${results.join(", ")}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}`, ...(results.length ? { results } : {}) };
+    }
   }
+}
+
+/** What a function play that is done says of the workflow it was made from, when that is live or couldn't be read. */
+function sourceSaid(f: Factory, play: PlayState): string {
+  const known = sourceKnown(f, play);
+  return known ? `; ${known.live ? "its source workflow is live in Clay, and nobody approved that" : "whether its source workflow is live in Clay couldn't be read"} (gw show ${refString(play)})` : "";
 }
 
 /** The approval in a command, on its own or after the to-dos it records first. */

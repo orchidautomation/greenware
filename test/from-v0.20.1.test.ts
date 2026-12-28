@@ -214,6 +214,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     stopPlay(t.f, ref, { comment: "leave it for now" });
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(resetForRetry(t.f, ref).status).toBe("ready");
+    await yesOnceMore();
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });
@@ -406,8 +407,11 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     await sentBefore(LOST);
     clayShows.live = true;
     resolveInterruptedCall(t.f, "acme", lostIds()[0]!, "did-not-happen", { by: "dana" });
-    expect(await stop()).toMatch(/published at snapshot snap_theirs .*, not .*inspect the workflow in Clay\.$/);
-    expect(nextStep(t.f, now())).toMatchObject({ action: "retry", command: "gw retry acme/old", needsHuman: true, reason: expect.stringMatching(/^Clay shows wf_\w+ live at snapshot snap_theirs, and this play has no record of that\. Unpublish it there if it shouldn't run/) });
+    expect(await stop()).toMatch(/Clay shows a version live that Gate B didn't approve: wf_\w+ is live at snapshot snap_theirs, .*Unpublish it in Clay, then gw retry acme\/old\./);
+    const next = nextStep(t.f, now());
+    // It runs like that now, so stopping it comes first. The retry stays the person's too.
+    expect(next).toMatchObject({ action: "pause", command: "gw pause acme/old", needsHuman: true, reason: expect.stringMatching(/^Clay shows a version live that Gate B didn't approve: wf_\w+ is live at snapshot snap_theirs/) });
+    expect(next.alternatives).toContainEqual(expect.objectContaining({ command: "gw retry acme/old", needsHuman: true, reason: expect.stringContaining("once the user has unpublished it in Clay") }));
     expect(nowLines(t.f, now()).map((l) => l.text).join("\n")).toContain("First: Clay shows");
   });
 
@@ -540,7 +544,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     });
   }
 
-  const PUBLISH_FILES = ["checks", "earlier-publish", "freeze", "gate-steps", "golive-publish", "live-version", "overlap", "owed", "publish-refusal"];
+  const PUBLISH_FILES = ["checks", "earlier-publish", "freeze", "gate-steps", "golive-publish", "live-version", "overlap", "owed", "publish-refusal", "way-on"];
   for (const files of [PUBLISH_FILES, ["engine", "setup", "wait-out"]]) test(`whatever Publish stopped on, by every text the code can stop with (${files[0]}.ts and ${files.length - 1} more): no step goes on without the person while a request is open`, async () => {
     await undecided();
     record({ noValue: true });
@@ -557,7 +561,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     }
     // The ones the fix began with are among them, so the reading works.
     const all = [...texts];
-    for (const known of files === PUBLISH_FILES ? ["inspect the workflow in Clay", "the draft changed after Gate B"] : ["gw couldn't read the draft", "only you can supply"]) expect(all.some((x) => x.includes(known)), known).toBe(true);
+    for (const known of files === PUBLISH_FILES ? ["Clay shows a version live that Gate B didn't approve", "the draft changed after Gate B"] : ["gw couldn't read the draft", "only you can supply"]) expect(all.some((x) => x.includes(known)), known).toBe(true);
     const play = now();
     const alone: string[] = [];
     const held = request();
@@ -679,6 +683,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     wait({});
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nextStep(t.f, now()).command).toBe("gw run acme/old --detach");
+    await yesOnceMore();
     await go();
     expect([now().status, published()]).toEqual(["done", 1]);
   });

@@ -70,7 +70,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, choiceLines, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, choiceLines, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, lastCheckLines, notesNow, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -954,11 +954,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false, requests = f
     if (isGateApproved(f, ref, gate)) say(`gate ${gate} approved: true`);
     if (hash) say(dim(`gate ${gate} hash ${hash}`));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
-    for (const l of [...(play.liveNotes?.lines ?? []), ...(play.liveNotes?.unsure ?? [])]) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
+    const notes = notesNow(f, play);
+    for (const l of [...(notes?.lines ?? []), ...(notes?.unsure ?? [])]) say(`\n${notes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
     if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
+    for (const l of lastCheckLines(f, play)) say(l.warn ? yellow(block(l.text, "  ")) : l.text && block(l.text, ""));
   }
   const live = liveNowLines(f, play, width);
   if (live.length) say(`\n${live.join("\n")}`);
@@ -1594,7 +1596,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
         for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.why}`, width)));
         // A called function's drift or change since Gate B names the fields and the fix here, not only in the inbox.
-        for (const x of found.filter((i) => /:fn(-changed)?:/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
+        for (const x of found.filter((i) => /:fn(-changed)?:|:source$/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
         for (const note of notes) io.print(dim(`  ${note}`));
         for (const x of r.plays) if (x.paused) io.print(dim(`  ${x.play}: ${x.paused}`));
       }

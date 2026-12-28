@@ -75,7 +75,8 @@ import { acceptanceIds, earlierFailures, isGateApproved, letReportGo, applyAutoA
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { earlierPublish, personSaidGo, saysGo } from "./earlier-publish.ts";
-import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { leftByPublish, liveAfterRefusal, liveAtGateB, liveWaysOn } from "./live-version.ts";
+import { deletedOnceLive, isDeleted, withWayOn } from "./way-on.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
 import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
 import { decidedSinceApproval } from "./shown.ts";
@@ -710,8 +711,8 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     return loadPlay(f, moved);
   }
   if (def.gate === "B") {
-    const stopped = draftFailsClay(f, moved);
-    if (stopped) return stopped;
+    const checked = draftFailsClay(f, moved);
+    if ("stopped" in checked) return checked.stopped;
     const ruled = currentRulings(f, moved);
     const plural = (n: number) => (n === 1 ? "" : "s");
     const accepted = ruled.accepted.length ? ` · ${ruled.accepted.length} finding${plural(ruled.accepted.length)} accepted by a person` : "";
@@ -720,7 +721,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
       ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
     ].filter(Boolean).join("");
-    const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
+    const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved, checked.live) : "";
     if (moved.deliverable === "workflow") countAtGateB(f, moved);
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
     // After both counts: what a month costs goes by how many there are.
@@ -748,22 +749,22 @@ function openGate(f: Factory, moved: PlayState): PlayState {
 
 /**
  * Clay's own validation of the draft, before a person is asked at Gate B: they are never asked to approve one Clay won't
- * publish (ORCHID-770). Null when it passes. A draft it fails goes back to Build; a check that couldn't be read stops
+ * publish (ORCHID-770). `live`: when it passes, and this very draft is live already. A draft it fails goes back to Build; a check that couldn't be read stops
  * the play for a retry, which asks again and runs no stage.
  */
-function draftFailsClay(f: Factory, play: PlayState): PlayState | null {
+function draftFailsClay(f: Factory, play: PlayState): { stopped: PlayState } | { live?: string } {
   // `running` while Clay is asked: a gw that dies here leaves a play that can be resumed.
   const asking = setStatus(f, play, "running", "Asking Clay whether the draft can be published, before Gate B");
   try {
     const errors = clayDraftErrors(f, asking, "human");
     // Read after the validation, so it's the last thing before Build gets the draft or the person is asked.
-    const live = liveAfterRefusal(f, asking);
-    if (live && "live" in live) return setStatus(f, asking, "blocked", `${live.live}. Gate B wasn't asked. ${liveWaysOn(play, `gw retry ${refString(play)}`)}`);
-    if (live) return setStatus(f, asking, "blocked", `Clay unavailable: couldn't confirm whether a version is live since Clay refused the last draft (${live.unread}), so Gate B wasn't asked. gw retry ${refString(play)} reads it again`);
-    return errors.length ? loopToBuild(f, asking, "gate_b", capReasons(errors)) : null;
+    const live = liveAtGateB(f, asking);
+    if (live && "live" in live) return { stopped: setStatus(f, asking, "blocked", `${live.live}. Gate B wasn't asked. ${liveWaysOn(play, `gw retry ${refString(play)}`)}`) };
+    if (live && "unread" in live) return { stopped: setStatus(f, asking, "blocked", `Clay unavailable: couldn't confirm ${live.unread}, so Gate B wasn't asked. gw retry ${refString(play)} reads it again`) };
+    return errors.length ? { stopped: loopToBuild(f, asking, "gate_b", capReasons(errors)) } : live ? { live: live.same } : {};
   } catch (e) {
     if (!(e instanceof ClayUnavailableError)) throw e;
-    return setStatus(f, asking, "blocked", `Clay unavailable: couldn't check the draft before Gate B, which says nothing about the draft (${e.message}). gw retry ${refString(play)} checks it again`);
+    return { stopped: setStatus(f, asking, "blocked", `Clay unavailable: couldn't check the draft before Gate B, which says nothing about the draft (${e.message}). gw retry ${refString(play)} checks it again`) };
   }
 }
 
@@ -1233,12 +1234,15 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number, asked: boolean): 
     if (unread) {
       const message = `Publish: gw couldn't read the draft to see whether it holds the values you gave (${unread}). gw published nothing now. Once Clay answers: gw retry ${refString(play)}`;
       const passing = clayTrouble(f, play, from);
-      return passing ? waitOrStop(f, play, { passing, message, now, from, ran: false }) : setStatus(f, play, "blocked", message);
+      if (passing) return waitOrStop(f, play, { passing, message, now, from, ran: false });
+      // Clay may not show the draft because it was deleted, and then reading it again gets nobody on.
+      const r = withWayOn(f, play, { ok: false as const, error: message.replace(/^Publish: /, "") }, () => false);
+      return setStatus(f, { ...play, ...(r.seen ? { publishSeen: r.seen } : {}) }, "blocked", `Publish: ${r.error}`);
     }
     const owed = approved ? publishStop(f, play)?.problem : undefined;
     if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, { ...play, publishSeen: undefined }, "blocked", `Publish: ${owed}. gw published nothing now`);
     play = setStatus(f, { ...play, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
-    const r = runPublish(f, play, { owed, unasked: !asked });
+    const r = withWayOn(f, play, runPublish(f, play, { owed, unasked: !asked }), () => clayTrouble(f, play, from) !== null);
     if (!r.ok && r.seen) savePlay(f, { ...loadPlay(f, ref), publishSeen: r.seen });
     if (!r.ok && r.backToGateB) return backToGateB(f, { ...loadPlay(f, ref), ...settled }, r.error);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
@@ -1532,6 +1536,12 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
 /** The stages that work on the draft Build recorded in snapshot.json. */
 const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish", "document"]);
 
+/** Document found the published workflow deleted in Clay: the record that it is live goes, and the play waits at Publish for a person. */
+function unpublishDeleted(f: Factory, play: PlayState, workflowId: string): PlayState {
+  for (const file of ["published.json", "ops.md"]) rmSync(join(playDir(f, play), file), { force: true });
+  return setStatus(f, { ...play, stage: "publish", wentLive: undefined }, "blocked", deletedOnceLive(play, workflowId));
+}
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
   // Before anything reads the plan: a damaged file would be taken for an old or a changed one.
@@ -1821,6 +1831,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (why && passing) return waitOut(passing, why);
     if (why) {
       play = finishAttempt(f, ref, run, key, "blocked", [why]);
+      if (snap && isDeleted(f, play, snap.workflowId, "document") === true) return unpublishDeleted(f, play, snap.workflowId);
       return setStatus(f, play, "blocked", `${why}. Check Clay is reachable, then gw retry ${refString(play)}`);
     }
   }

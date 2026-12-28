@@ -152,6 +152,8 @@ export interface LedgerResolution {
   note?: string;
   /** Greenware read the version live that this publish was sent for, so it isn't a person's word. */
   seenLive?: true;
+  /** It took back an earlier answer, so a person can't change it again. Set on reading, never written. */
+  corrected?: true;
   /** A later answer, which counts instead of the one before: the ids Clay showed right before it (src/clay/said.ts). */
   clayShows?: string[];
   /** What a create made, named by its exact id once the person had been shown it. */
@@ -171,6 +173,12 @@ export interface ResolvedCall extends LedgerStart {
 /** The two calls that put a play's workflow live: `workflows publish`, and approving the request Clay held it on. */
 export const isPublishCall = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && ["workflows publish", "approvals approve"].includes(c.args.slice(0, 2).join(" "));
 
+/** The call that makes a published function of a function play's tested group. */
+export const isConversion = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && c.args.slice(0, 3).join(" ") === "workflows groups publish-as-function";
+
+/** The calls that put a play's work live. One Clay accepted is settled only by what Clay shows. */
+export const putsLive = (c: { stage: string; args: string[] }): boolean => isPublishCall(c) || isConversion(c);
+
 /** The approval request Clay held this publish on: nothing ran, and approving it publishes. */
 export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall(c) && c.args[0] === "workflows" ? c.heldRequest : undefined);
 
@@ -180,7 +188,7 @@ export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall
  */
 export function unanswered(c: LedgerCall): boolean {
   if (!c.callId || c.denied || heldPublish(c) || c.refused) return false;
-  if (c.exitCode === 0) return isPublishCall(c);
+  if (c.exitCode === 0) return putsLive(c);
   return c.unanswered ?? [1, 5, 81].includes(c.exitCode);
 }
 
@@ -266,11 +274,11 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       if (!first) resolutions.set(r.data.callId, r.data);
       // Written only right after a read of Clay that didn't bear the first answer out, so the last one counts.
       else if (r.data.clayShows) again.set(r.data.callId, { ...r.data, firstAt: first.ts });
-      else if (corrects(first, r.data.outcome) && !corrections.has(r.data.callId)) corrections.set(r.data.callId, r.data);
+      else if (corrects(corrections.get(r.data.callId) ?? first, r.data)) corrections.set(r.data.callId, { ...r.data, corrected: true });
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.callId && (["workflows test-data add", "workflows create", "audiences create"].some((x) => e.args!.join(" ").startsWith(x)) || isPublishCall(e as LedgerCall)) ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && (["workflows test-data add", "workflows create", "audiences create", "workflows groups publish-as-function"].some((x) => e.args!.join(" ").startsWith(x)) || isPublishCall(e as LedgerCall)) ? started.get(e.callId)?.ts : undefined;
     const sent = e.callId ? started.get(e.callId)?.sent : undefined;
     calls.push((began || sent ? { ...e, ...(began ? { began } : {}), ...(sent ? { sent } : {}) } : e) as LedgerCall);
   }
@@ -281,23 +289,28 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
     if (answered.has(id)) continue;
     const live = !onThisHost(s) || mayStillRun(s);
     const running = live && Date.parse(s.deadline) > now;
-    const resolution = again.get(id) ?? (isPublishCall(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
+    const resolution = again.get(id) ?? (putsLive(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
     if (running) inFlight.push(s);
     else if (resolution) resolved.push({ ...s, resolution });
     else interrupted.push(s);
   }
   for (const c of calls) {
-    const resolution = c.callId ? (again.get(c.callId) ?? (isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
+    const resolution = c.callId ? (again.get(c.callId) ?? (putsLive(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
     if (resolution && resolvable(c)) c.resolution = resolution;
   }
   return { calls, interrupted, inFlight, resolved, unread };
 }
 
-/** A person said a publish happened and Clay shows nothing live: the one answer that can be taken back, once, and only for a publish (ORCHID-770). */
-const corrects = (first: LedgerResolution, outcome: ResolutionOutcome): boolean => first.outcome === "happened" && !first.seenLive && outcome === "did-not-happen";
+/**
+ * Whether an answer takes back the one before it. A person's can be, once: that a publish happened, when Clay shows
+ * nothing live (ORCHID-770), and either answer about a conversion into a function (ORCHID-794). What gw saw in Clay
+ * itself takes back a person's "did-not-happen", and nothing takes that back.
+ */
+const corrects = (was: LedgerResolution, now: Pick<LedgerResolution, "outcome" | "seenLive">): boolean =>
+  !was.seenLive && was.outcome !== now.outcome && (!was.corrected || (now.outcome === "happened" && now.seenLive === true));
 
 /** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
-const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
+export const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
 
 /**
  * Appends the answer to a call that has none: whether Clay did it. Only a call that was interrupted, or that Clay never
@@ -318,7 +331,7 @@ export function resolveInterruptedCall(
   const answered = ledger.calls.find((c) => c.callId === callId);
   const settled = ledger.resolved.find((c) => c.callId === callId);
   const r = settled?.resolution ?? answered?.resolution;
-  if (r && !(o.clayShows && r.outcome === "happened") && !(corrects(r, outcome) && isPublishCall((settled ?? answered)!))) {
+  if (r && !(o.clayShows && r.outcome === "happened") && !(putsLive((settled ?? answered)!) && corrects(r, { outcome, seenLive: o.seenLive }) && (outcome === "did-not-happen" || o.seenLive || isConversion((settled ?? answered)!)))) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);

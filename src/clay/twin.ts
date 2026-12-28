@@ -82,6 +82,8 @@ const Workflow = z.object({
   // For tests: a server that doesn't say when it was made.
   createdUnknown: z.boolean().optional(),
   versions: z.number().default(0),
+  /** Each version ever published, as `workflows versions list` shows them. */
+  versionLog: z.array(z.object({ id: z.string(), number: z.number(), publishedAt: z.string() })).default([]),
   budgetId: z.string().nullable().default(null),
   onNodeFailure: z.string().nullable().default(null),
   triggers: z.array(Trigger).default([]),
@@ -98,7 +100,7 @@ const Resource = z.looseObject({ id: z.string(), name: z.string(), entityType: z
 const Filter = z.record(z.string(), z.unknown());
 const Field = Resource.extend({ dataType: z.string(), hidden: z.boolean() });
 const Audience = Resource.extend({ filter: Filter, description: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
-const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional() });
+const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional(), decidedAt: z.string().optional() });
 const State = z.object({
   workspace: z.enum(["empty", "seeded", REALISTIC, COMPANY_OWNERS]).default("empty"),
   seq: z.number().default(0), edgeSeq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
@@ -467,11 +469,18 @@ const publishedTriggers = (wf: Wf) => (wf.publishedSnapshotId ? (wf.publishedGra
 
 /** Keep what a publish made live, as Clay's immutable version does. */
 function keepPublished(wf: Wf): void {
-  if (wf.publishedSnapshotId) wf.publishedGraphs[wf.publishedSnapshotId] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+  if (!wf.publishedSnapshotId) return;
+  wf.publishedGraphs[wf.publishedSnapshotId] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+  if (!wf.versionLog.some((v) => v.id === wf.publishedSnapshotId)) wf.versionLog.unshift({ id: wf.publishedSnapshotId, number: wf.versions, publishedAt: new Date().toISOString() });
 }
 
 /** Clay's trigger lists leave out which signal a trigger listens to (clay workflows triggers list --help); `triggers get` has it. */
 const listedSettings = ({ signalId: _signalId, ...settings }: Record<string, unknown>) => settings;
+
+/** Keeps the draft's graph under its latest snapshot, so `snapshots get` still shows it once the draft is edited: what a conversion was made from, and what it left. */
+function keepLatest(wf: Wf): void {
+  if (wf.snapshots[0]) wf.publishedGraphs[wf.snapshots[0].id] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+}
 
 /** `triggers list --scope live`: published settings, draft-deleted triggers included, draft-only ones left out. */
 function liveTriggers(wf: Wf): Array<z.infer<typeof Trigger> & { edited: boolean }> | null {
@@ -760,7 +769,8 @@ export class ClayTwin {
 
   private snapshot(s: State, wf: Wf) {
     const edges = allEdges(wf);
-    for (const old of wf.snapshots) if (old.id !== wf.publishedSnapshotId) delete old.graph;
+    // A workflow with a group keeps them all: what a conversion was made from is looked up later.
+    for (const old of wf.snapshots) if (old.id !== wf.publishedSnapshotId && !wf.groups.length && !wf.nodes.some((n) => n.nodeType === "subworkflow_call")) delete old.graph;
     wf.snapshots.unshift({
       id: this.id(s, "snap"),
       hash: sha256([JSON.stringify(wf.triggers.map(({ testRows, seeded, drawn, ...graph }) => graph)), JSON.stringify(wf.nodes), JSON.stringify(wf.groups)]).slice(0, 16),
@@ -1535,7 +1545,11 @@ export class ClayTwin {
         });
       }
       case "functions list":
-        return ok({ data: cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })) });
+        // Published workflow functions come first, newest first (functions list --help). The fixture's own have no creation time.
+        return ok({ data: [
+          ...Object.values(this.load().workflows).filter((w) => w.type === "subworkflow" && w.publishedSnapshotId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((w) => ({ id: w.id, name: w.name, kind: "workflow_function", description: null, createdAt: w.createdAt, source: "custom" })),
+          ...cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })),
+        ] });
       case "functions get": {
         // Like Clay CLI 1.23.0: a table function reads with or without its "function:" prefix; a workflow
         // function reads only as "workflow:wf_…" (its bare id is not_found), and "workflow:" never reads a table function.
@@ -2013,9 +2027,10 @@ export class ClayTwin {
         fn.nodes = members.map((n) => ({ ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? e : { sourceNode: trigger.nodeId }) }));
         this.snapshot(s, fn);
         fn.publishedSnapshotId = fn.snapshots[0]!.id;
-        keepPublished(fn);
         fn.versions = 1;
+        keepPublished(fn);
         s.workflows[fn.id] = fn;
+        keepLatest(w);
         const call = { id: this.id(s, "nd"), name: group.name, nodeType: "subworkflow_call", subworkflowId: fn.id, incomingEdges: inputs };
         w.nodes = w.nodes.filter((n) => !group.nodeIds.includes(n.id)).map((n) => ({
           ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? { ...e, sourceNode: call.id } : e),
@@ -2023,7 +2038,8 @@ export class ClayTwin {
         w.nodes.push(call);
         w.groups = w.groups.filter((g) => g.id !== group.id);
         this.snapshot(s, w);
-        if (confirmingFunction) confirmingFunction.functionId = fn.id;
+        keepLatest(w);
+        if (confirmingFunction) Object.assign(confirmingFunction, { functionId: fn.id, decidedAt: fn.createdAt });
         return done(ok({ operation: "published", workflow: { id: fn.id, name: fn.name } }));
       }
       case "workflows diagram": {
@@ -2046,9 +2062,14 @@ export class ClayTwin {
         const snap = w.snapshots.find((x) => x.id === pos[1]);
         if (!snap) return fail(6, "not_found", `No snapshot ${pos[1]} of workflow ${pos[0]}`);
         // The twin keeps the graph of the versions that were published, and of the draft as it stands.
-        const nodes = w.publishedGraphs[snap.id]?.nodes ?? (w.snapshots[0]?.id === snap.id ? w.nodes : null);
+        const nodes = w.publishedGraphs[snap.id]?.nodes ?? (w.snapshots[0]?.id === snap.id ? w.nodes : ((snap.graph?.nodes as typeof w.nodes | undefined) ?? null));
         if (!nodes) return fail(80, "twin_unsupported", `Simulated Clay kept no graph for snapshot ${snap.id}: only published versions and the current draft`);
         return ok({ id: snap.id, workflow: { id: w.id }, hash: snap.hash, createdAt: snap.createdAt, containsCycles: false, nodes, edges: allEdges({ ...w, nodes }) });
+      }
+      case "workflows versions list": {
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        return ok({ data: w.versionLog.map((v) => ({ id: v.id, number: v.number, name: null, label: `V${v.number}`, notes: null, publishedAt: v.publishedAt })) });
       }
       case "workflows snapshots list": {
         const w = getWf(pos[0]);
@@ -2404,7 +2425,7 @@ export class ClayTwin {
         if (approval) {
           const fn = approval.functionId ? s.workflows[approval.functionId] : undefined;
           return ok({ id: approval.id, action: "workflow-node-groups.publish-as-function", input: { input: { workflowId: approval.workflowId, nodeGroupId: approval.nodeGroupId } },
-            decision: fn ? "approved" : null, result: fn ? { status: 200, body: { result: { operation: "published", workflow: { id: fn.id, name: fn.name } } } } : null });
+            decision: fn ? "approved" : null, decidedAt: approval.decidedAt ?? null, result: fn ? { status: 200, body: { result: { operation: "published", workflow: { id: fn.id, name: fn.name } } } } : null });
         }
         const m = /^aar_twinpub(.+)$/.exec(pos[0] ?? "");
         if (!m) return fail(6, "not_found", `No approval request ${pos[0]}`);

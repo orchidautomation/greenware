@@ -63,9 +63,11 @@ import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredRev
 import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive, publishProblem } from "./live-lists.ts";
 import { saysGo } from "./earlier-publish.ts";
-import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { leftByConversion } from "./conversion.ts";
+import { leftByPublish, LIVE_ITSELF, liveAtGateB, liveWaysOn } from "./live-version.ts";
+import { isDeleted } from "./way-on.ts";
 import { goLiveEdits } from "./golive.ts";
-import { describeSibling, liveSiblingsAtGateB, recordedLiveSiblings } from "./live-workflows.ts";
+import { describeSibling, liveSiblingsAtGateB, recordedLiveItself, recordedLiveSiblings, rewriteLiveItself } from "./live-workflows.ts";
 import { changedDecisions, changedParts, COVERS, LINES, MAP_SAYS, mostAtGate, numbersAtGate, onlyRecounted, REP_LIST, SAVED_LISTS, seenAtGate, seenChanged, shownAtGate, shownChanged } from "./shown.ts";
 import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSincePlan, howToCount } from "./decided.ts";
 import { numbersAtGateB } from "./plan-audiences.ts";
@@ -321,6 +323,7 @@ export interface GateReview {
  * Read the gate once. The files come first, so one that changes while the list is read gives a hash no approval matches.
  * At Gate A the hash holds what a yes covers too: missing test data, a risk, a filter in Clay can change while every file stays the same.
  * At Gate B it holds the numbers of the plan's audiences, which are counted again on the way there.
+ * There it also holds whether the review says that a yes publishes nothing, so a yes to that never counts for one that would.
  * At Gate A of a play that hands work to reps it holds who gets whose work, as the client's list has it.
  * At both it holds what the client's audience map says of whom the play leaves out, but not what it says of other plays (ORCHID-746).
  * At both it holds the client's decisions and saved opt-out lists: a yes says nothing about one made or saved after the
@@ -338,8 +341,10 @@ function readGate(f: Factory, ref: PlayRef, gate: "A" | "B", read?: string): Gat
   const audiences = gate === "B" ? numbersAtGateB(f, loadPlay(f, ref)) : {};
   const reps = gate === "A" ? repsBasis(f, loadPlay(f, ref)) ?? undefined : undefined;
   const map = audienceMapAtGate(f, loadPlay(f, ref), gate);
-  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : []), ...(Object.keys(audiences).length ? [`plan audiences\n${canonical(audiences)}`] : []), ...(Object.keys(lists).length ? [`saved opt-out lists\n${canonical(lists)}`] : []), ...(reps ? [`client reps\n${reps}`] : []), ...(map.print ? [`audience map\n${map.print}`] : [])];
-  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files: fp.files, list, covers, decided, lists, audiences, map, ...(reps ? { reps } : {}) };
+  const itself = gate === "B" ? recordedLiveItself(f, ref) : undefined;
+  const files = itself ? { ...fp.files, "live-workflows.json": sha256([itself]) } : fp.files;
+  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : []), ...(Object.keys(audiences).length ? [`plan audiences\n${canonical(audiences)}`] : []), ...(Object.keys(lists).length ? [`saved opt-out lists\n${canonical(lists)}`] : []), ...(reps ? [`client reps\n${reps}`] : []), ...(map.print ? [`audience map\n${map.print}`] : []), ...(itself ? [`live already\n${itself}`] : [])];
+  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files, list, covers, decided, lists, audiences, map, ...(reps ? { reps } : {}) };
 }
 
 /** A review for a person to read. Only one that was `printed` in full counts as shown to them. */
@@ -2896,6 +2901,30 @@ function refuseUnaudited(f: Factory, play: PlayState): void {
   if (problem) throw new FactoryError(`Gate B: nothing was approved, because ${auditProblemLine(problem)}`);
 }
 
+/** Whether Gate B told the person that the draft is live already, so that a yes publishes nothing. */
+const saidLiveItself = (f: Factory, play: PlayState): boolean => !!recordedLiveItself(f, play)?.startsWith(LIVE_ITSELF) || !!play.statusMessage?.includes(LIVE_ITSELF);
+
+/**
+ * The refusal of a yes to "a yes publishes nothing", when that isn't so any more or Clay doesn't say. The review and the
+ * play's message say what is true now before it is thrown, so whoever looks next, on any screen, decides on that.
+ */
+function notLiveItself(f: Factory, state: PlayState, d: GateDecision, live: Exclude<ReturnType<typeof liveAtGateB>, { same: string }>): FactoryError {
+  const unsure = live && "unread" in live ? `${LIVE_ITSELF}, as gw last saw it: when you approved, Clay didn't say whether it still is. Approving looks again: while it is live, a yes puts it on record and publishes nothing again. When it isn't, nothing is approved` : undefined;
+  rewriteLiveItself(f, state, unsure);
+  const said = state.statusMessage?.split(" · ").flatMap((x) => (x.includes(LIVE_ITSELF) ? (unsure ? [unsure] : []) : [x])).join(" · ");
+  savePlay(f, { ...loadPlay(f, state), statusMessage: said });
+  const why = `Gate B: nothing was approved. The review said that ${LIVE_ITSELF} and that approving publishes nothing again`;
+  if (live && "live" in live) return new FactoryError(`${why}, and that isn't so any more. ${live.live}. ${liveWaysOn(state, "approve again")}`);
+  const now = live ? `, and Clay didn't confirm ${live.unread}. Approve again once Clay answers.` : ". Clay shows no version live now, so a yes would publish it.";
+  try {
+    const review = reviewToRead(f, state, "B", d, "now", [`${why}${now}`]);
+    const command = approveCommand(f, state, "B", { ...d, ...noStandards(f, state, d).flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
+    return new FactoryError([...review.lines, `If that is what you want: ${command}`].join("\n"));
+  } catch {
+    return new FactoryError(`${why}${now} The review says so now: gw show ${refString(state)}`);
+  }
+}
+
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
@@ -3236,13 +3265,16 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
+  let onlyRecords = false;
   if (d.gate === "B" && d.decision === "approved") {
-    // The play may have waited here for days since Clay refused the last draft.
-    const live = liveAfterRefusal(f, state);
-    if (live) {
+    // The play may have waited here for days, and somebody can have published it in Clay since.
+    const live = liveAtGateB(f, state);
+    onlyRecords = saidLiveItself(f, state);
+    if (onlyRecords && !(live && "same" in live)) throw notLiveItself(f, state, d, live);
+    if (live && !("same" in live)) {
       throw new FactoryError("live" in live
         ? `Gate B: nothing was approved. ${live.live}. ${liveWaysOn(state, "approve again")}`
-        : `Gate B: nothing was approved, because Clay didn't confirm whether a version is live since it refused the last draft (${live.unread}). Approve again once Clay answers.`);
+        : `Gate B: nothing was approved, because Clay didn't confirm ${live.unread}. Approve again once Clay answers.`);
     }
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
@@ -3325,6 +3357,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    onlyRecords: d.recorded ? d.recorded.onlyRecords : onlyRecords || undefined,
     uncheckedCalls,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
@@ -3456,10 +3489,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = standing ? { gate: d.gate, by: approval.by, at: approval.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
     const loops = state.buildLoops + (d.gate === "B" && !exhausted ? 1 : 0);
+    const deleted = d.gate === "B" ? deletedWhileWaiting(f, state) : undefined;
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {
       ...state,
       ...decidedSince(state),
+      ...(deleted ? { builtGone: deleted } : {}),
       ...listsLeftOut(),
       stage: back,
       autoApprove,
@@ -3473,7 +3508,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
       ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
     }, exhausted ? "manual" : "ready", `Rejected at Gate ${d.gate}: back to ${stageDef(back, state.deliverable).title} with feedback${exhausted ? ` · no build loop left (${loops} of ${f.config.maxBuildLoops} used); gw retry ${refString(state)} --from ${back} for a fresh loop budget` : ""}`);
-    for (const name of settled) rmSync(join(playDir(f, ref), name), { force: true });
+    for (const name of deleted ? [...settled, "snapshot.json"] : settled) rmSync(join(playDir(f, ref), name), { force: true });
     return approval;
   }
 
@@ -3597,8 +3632,8 @@ const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z
 
 /**
  * Whether Publish put this play's workflow live, or may have. `published`: it left a record, or the play got past it.
- * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, whose way on is the person
- * looking in Clay and reopening Gate B with what it shows. A workflow's publish is asked of Clay itself (leftByPublish).
+ * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, so Build gets the group back
+ * only once it is known that nothing was converted (leftByConversion). A workflow's publish is asked of Clay itself (leftByPublish).
  */
 export function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
   if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
@@ -3623,6 +3658,7 @@ function restoreTested(f: Factory, state: PlayState): string | null {
   if (state.stage !== "publish" || state.deliverable !== "workflow") return null;
   const { snap, problem } = readSnapshot(f, state);
   if (!snap) {
+    if (state.builtGone && state.builtGone === (state.builtDraft?.workflowId ?? state.builtGone)) return null; // that draft was deleted in Clay
     const edits = goLiveEdits(f, state);
     if (typeof edits !== "string" && !edits.length && currentApproval(f, state, "A")) return null; // nothing was to change at go-live
     return `Greenware couldn't check the draft for golive.md's go-live values: ${problem ?? "its snapshot.json is missing"}. They may still be in it, and then a test would run as if it were live. Look at the draft in Clay, and set back what is still at its go-live value`;
@@ -3632,11 +3668,13 @@ function restoreTested(f: Factory, state: PlayState): string | null {
   const edits = goLiveEdits(f, state);
   if (approval && typeof edits !== "string" && edits.length) {
     const why = revertGoLive(f, state, snap, approval.artifactHash, edits);
+    if (why && isDeleted(f, state, snap.workflowId, "human") === true) return null; // no draft is left that could hold them
     if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
   }
   // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
   if (approval && currentApproval(f, state, "A")) return null;
   const left = untestedValues(f, state, snap);
+  if (typeof left === "string" && isDeleted(f, state, snap.workflowId, "human") === true) return null;
   if (typeof left === "string") throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values may still be in the draft, and it couldn't be read (${left}). Nothing was changed on the play. Run this again.`);
   if (left.length) {
     throw new FactoryError(
@@ -3669,6 +3707,8 @@ export function listedAfterGateA(f: Factory, play: PlayState, own = false): { er
   return { errors, command, message: `${errors.join("; ")}. To plan it again: ${command}` };
 }
 
+const toChange = (asNew: string): string => asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:");
+
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);
@@ -3699,15 +3739,16 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   state = blockedIfOpen(f, state);
   const requests: NonNullable<PlayState["publishSeen"]>["requests"] = {};
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
-  const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state, requests);
+  if (state.status !== "done" && state.stage === "publish" && buildsFunction(state.deliverable)) {
+    const converted = leftByConversion(f, state) ?? (sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through", todo: `To have Clay checked: gw retry ${refString(ref)}` } : null);
+    if (converted) throw new FactoryError(`${refString(ref)} may already be published: ${converted.what}. ${converted.todo}.${"again" in converted ? " Then run this again." : ` ${toChange(asNew)}`}`);
+  }
+  const left = state.status === "done" ? null : leftByPublish(f, state, requests);
   if (left) {
     const code = lookFirst(f, state)?.code; // a bare retry is refused until they say that they looked
     throw new FactoryError(
-      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}${code ? `Once you have looked in Clay, gw retry ${refString(ref)} --looked ${code}` : `gw retry ${refString(ref)}`} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+      `${ref.client}/${ref.id} may already be published: ${left.what}. ${left.todo ? `${left.todo}. Then run this again. ` : ""}${code ? `Once you have looked in Clay, gw retry ${refString(ref)} --looked ${code}` : `gw retry ${refString(ref)}`} checks Clay, and finishes the play when the approved version is live. ${toChange(asNew)}`,
     );
-  }
-  if (sent === "unconfirmed" && d.gate === "A") {
-    throw new FactoryError(`${ref.client}/${ref.id} may already be published: Clay never confirmed the conversion. Look at the function in Clay, then: gw reopen ${refString(ref)} --gate B${goOn} --comment "<what Clay shows>"`);
   }
   // A play an upgrade finds ready can need the gate before it runs again: Publish would only stop to say so. The lease
   // held here keeps a run from starting meanwhile, and one that was just started reads the play as this leaves it.
@@ -3735,8 +3776,20 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
   const artifacts = d.gate === "A" ? gateAArtifactProblem(f, ref, state) : null;
+  // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
+  const waits = state.refusalWaits;
+  const refused = waits && shownSnapshot(f, state);
   let mayBeLive: string | null = null;
-  const gone = letReportGo(f, state, () => { mayBeLive = restoreTested(f, state); });
+  let builtGone: string | undefined;
+  const gone = letReportGo(f, state, () => {
+    mayBeLive = restoreTested(f, state);
+    builtGone = builtIsDeleted(f, state);
+    if (!builtGone) return;
+    mayBeLive = null; // no draft is left that could hold them
+    // On record first: a run that is cut off from here on still ends with Build making a new one.
+    savePlay(f, { ...loadPlay(f, ref), builtGone });
+    rmSync(join(playDir(f, ref), "snapshot.json"), { force: true });
+  });
   // The code covers those calls for good: Build doesn't ask about them again after the replan.
   const said = d.looked ? clearUntold(f, { ...state, failedChecks: gone.failedChecks }).said : state.said;
   const voided = Approval.parse({
@@ -3763,12 +3816,27 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
-  const waits = state.refusalWaits;
-  const refused = waits && shownSnapshot(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), asked: askedWith(state, { gate: d.gate, did: "reopened", at: voided.at, text: d.comment }), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count, ...(builtGone ? { gone: true as const } : {}) } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), asked: askedWith(state, { gate: d.gate, did: "reopened", at: voided.at, text: d.comment }), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+}
+
+/**
+ * The workflow a play stopped at Publish was built as, when it has been deleted in Clay: its snapshot.json then describes
+ * nothing Build could revise. Refuses when Clay doesn't say, before anything is written.
+ */
+const builtIsDeleted = (f: Factory, state: PlayState): string | undefined => {
+  // Another play's snapshot in its place is what this reopening puts right (snapshotWayBack), so it doesn't stop it.
+  const built = state.stage === "publish" ? readSnapshot(f, state).snap?.workflowId ?? (existsSync(join(playDir(f, state), "snapshot.json")) ? state.builtDraft?.workflowId : undefined) : undefined;
+  const gone = built ? isDeleted(f, state, built, "human") : false;
+  if (typeof gone === "object") throw new FactoryError(`${refString(state)} can't be reopened yet: Clay didn't say whether ${built} is still there (${gone.unread}). Nothing was changed on the play. Try again.`);
+  return gone ? built : undefined;
+};
+
+/** The same for a play sent back at Gate B. Clay not answering is no reason to refuse that: Build then finds out itself. */
+function deletedWhileWaiting(f: Factory, state: PlayState): string | undefined {
+  const built = state.deliverable === "workflow" || buildsFunction(state.deliverable) ? readSnapshot(f, state).snap?.workflowId : undefined;
+  return built && isDeleted(f, state, built, "human") === true ? built : undefined;
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { problemRows } from "../src/cli/gate-view.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { signRecord } from "../src/core/integrity.ts";
@@ -25,6 +26,7 @@ import { draftLacks, loadSetup, recordPersonTodoDone } from "../src/core/setup.t
 import { bringsOf } from "../src/core/todo-values.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { editTwin } from "./twin-post-publish.ts";
 import { buildValues, json, olderPlan, runner, save, scripted, type Stage } from "./settings-play.ts";
 
 setDefaultTimeout(90_000);
@@ -255,6 +257,33 @@ describe("whether the draft holds a value", () => {
     expect(nextStep(t.f, now()).command).toBe("gw retry acme/p");
     resetForRetry(t.f, ref);
     expect((await go()).status).toBe("done");
+  });
+
+  test("the workflow was deleted in Clay before Publish looked for the value: it says that, and Build makes it again", async () => {
+    await atGateB([owner], { [owner.key]: ID });
+    approveB();
+    forget();
+    const wf = json(dir(), "snapshot.json").workflowId as string;
+    editTwin(t.f, (s) => void delete s.workflows[wf]);
+    const play = await go();
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play.statusMessage).toContain(`${wf} was deleted in Clay, so there is nothing to publish`);
+    const next = nextStep(t.f, play);
+    expect(next).toMatchObject({ action: "reopen", command: expect.stringContaining("The workflow was deleted in Clay: build it again") });
+    reopenGate(t.f, ref, { gate: "B", comment: "The workflow was deleted in Clay: build it again" });
+    expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(json(dir(), "snapshot.json").workflowId).not.toBe(wf);
+  });
+
+  test("a version live that nobody approved comes before a value the draft lacks", async () => {
+    await atGateB([owner]);
+    approveB([owner.key]);
+    // Somebody publishes the draft themselves, before Publish has switched on what the tests held off.
+    expect(new ClayTwin(t.f.root).exec(["workflows", "publish", json(dir(), "snapshot.json").workflowId], t.f.root)!.exitCode).toBe(0);
+    const play = await go();
+    expect(nextStep(t.f, play)).toMatchObject({ action: "pause", command: "gw pause acme/p" });
+    record(owner.key, { value: ID });
+    expect(nextStep(t.f, now())).toMatchObject({ action: "pause", command: "gw pause acme/p" });
   });
 
   test("a snapshot.json of another version breaks no view, and nothing is approved or published on it", async () => {

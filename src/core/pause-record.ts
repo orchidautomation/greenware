@@ -4,7 +4,9 @@ import { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import { signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { acquireLease, newRunId } from "./lease.ts";
 import { type PlayRef, refString } from "./play.ts";
+import { playSnapshot } from "./snapshot.ts";
 
 /**
  * What `gw pause` stopped, so `gw resume` starts exactly that and nothing else. Signed with the factory's secret and
@@ -46,6 +48,8 @@ const Start = z.object({
   agreed: z.boolean().optional(),
   /** A resume sent it, and Clay hasn't been read since: if it is paused now, a person may have paused it. */
   sent: z.boolean().optional(),
+  /** Clay said yes to that. Without it nobody knows whether the start ever reached Clay. */
+  accepted: z.boolean().optional(),
   /** True when this pause stopped it. False: it was paused already, or a person left it running, so resume leaves it alone. */
   ours: z.boolean(),
 });
@@ -69,6 +73,8 @@ export const PauseRecord = z.object({
   proven: z.boolean(),
   /** What couldn't be stopped or proved, as the person was told. */
   problems: z.array(z.string()),
+  /** Not proven only because something else that is live can start it, which a person left running: the play itself is stopped. */
+  onlyOthers: z.literal(true).optional(),
   starts: z.array(Start),
   /** Each workflow it touched, as it was before the pause. */
   states: z.array(LiveState),
@@ -99,6 +105,41 @@ export function loadPause(f: Factory, ref: PlayRef): PauseRecord | null {
   const rec = PauseRecord.safeParse(raw);
   if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). gw pause ${refString(ref)} stops it again and starts a new record; what the old one stopped is started again in Clay`);
   return rec.data;
+}
+
+/**
+ * Whether the record is of what the play runs now: it names one of the triggers Build signed last, or their workflow when
+ * it names no trigger of the play's own. A play built again since has triggers that nobody paused.
+ */
+function stands(f: Factory, ref: PlayRef, rec: PauseRecord): boolean {
+  const { snap } = playSnapshot(f, ref);
+  if (!snap || snap.functionTarget) return true;
+  const now = Object.keys(snap.triggerSettings ?? {});
+  const named = rec.starts.filter((x) => x.kind === "trigger" && x.own).map((x) => x.id);
+  return snap.workflowId === rec.workflowId && (!now.length || !named.length || named.some((id) => now.includes(id)));
+}
+
+/** The pause a view may speak of. loadPause is for what changes the record itself: gw pause, gw resume and clayx. */
+export function standingPause(f: Factory, ref: PlayRef): PauseRecord | null {
+  const rec = loadPause(f, ref);
+  return rec && stands(f, ref, rec) ? rec : null;
+}
+
+/**
+ * Sets the record aside when a read of Clay begun at `readAt` showed one of the play's triggers live: it isn't paused, whatever
+ * the record says. One that a gw pause or gw resume works on, or wrote since, stays. Returns where it is kept.
+ */
+export function dropPause(f: Factory, ref: PlayRef, readAt: string): string | null {
+  const lease = acquireLease(f, { ...ref, id: `${ref.id}.pause` }, newRunId());
+  if ("busy" in lease) return null;
+  try {
+    const rec = loadPause(f, ref);
+    return rec && !rec.resuming && rec.verifiedAt < readAt ? setPauseAside(f, ref) : null;
+  } catch {
+    return null; // Not read, so not known: gw pause sets that one aside.
+  } finally {
+    lease.release();
+  }
 }
 
 export function savePause(f: Factory, ref: PlayRef, rec: PauseRecord): PauseRecord {
@@ -134,11 +175,23 @@ export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; rec
   });
 }
 
+/**
+ * What a view may say of a pause record. Only gw pause proves that nothing starts the play, and a resume ends that proof
+ * before it sends anything. Without it, some of what starts the play may be live: a pause Clay refused part of, or a resume
+ * that started part or couldn't read it back.
+ */
+export const isStopped = (rec: PauseRecord): boolean => rec.proven && !rec.resuming;
+/** That gw pause got through for all that is the play's own, or for more: it is paused, whatever else can still start it. */
+export const isPaused = (rec: PauseRecord): boolean => isStopped(rec) || (rec.onlyOthers === true && !rec.resuming);
+/** What is said of one that isn't stopped. */
+export const partOfIt = (client: string, rec: PauseRecord): string =>
+  `${isPaused(rec) ? `still paused, but not everything that can start it is: ${rec.problems.join("; ")}` : "a pause or resume of it didn't finish, so part of it may be running"}${isPaused(rec) ? "." : ":"} gw check ${client} says what runs`;
+
 /** Whether gw pause stopped this play and proved it, for views that must not raise a paused play as a problem. */
 export function provenPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
-    const rec = loadPause(f, ref);
-    return rec?.proven && !rec.resuming ? rec : null;
+    const rec = standingPause(f, ref);
+    return rec && isStopped(rec) ? rec : null;
   } catch {
     return null;
   }
