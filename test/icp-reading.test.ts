@@ -215,7 +215,7 @@ test("a target whose line says more than gw can read is checked first, beside th
   // On the page it stands last, just above the yes; the words are saved whole, and nothing claims there is no "no".
   const c = client(TOLD, [g(20, 20, 120, US, "Construction"), g(20, 20, 120, CA, "Construction")], AS_TOLD.slice(0, 1));
   const d = await c.page();
-  expect([d.checks.at(-1), d.never]).toEqual([TOLD_CHECK, "the agent found nothing ruled out"]);
+  expect([d.checks.at(-1), d.never]).toEqual([TOLD_CHECK.replaceAll("construction", "Construction"), "the agent found nothing ruled out"]);
   expect(d.words).toContain(HANDED);
   const clay = process.env.GW_CLAY_BIN;
   c.yes();

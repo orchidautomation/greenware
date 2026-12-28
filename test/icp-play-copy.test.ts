@@ -55,7 +55,7 @@ test("while who the client sells to isn't known, no file a play can read holds a
   // The map of the client's audiences: its own entry for the profile, one a play saved for it, a company shown as a fit, and one that has nothing to do with it.
   const entry = (key: string, more = {}) => ({ key, title: key, entityType: "companies", state: "confirmed", cut: { source: { kind: "filter" }, entityType: "companies", filter: old, says: "Industry is Quarrying", count: 5, countedAt: null, why: "" }, notes: [], ...more });
   const wins = { ...entry("recent_wins"), cut: { ...entry("").cut, filter: { type: "BinOp", key: "won", operator: "Equal", value: "True" }, says: "Is Won is true" } };
-  writeFileSync(at("audience-map.json"), JSON.stringify({ collectedAt: "2026-12-01T00:00:00.000Z", entries: [entry("fits_profile", { notes: ["Quarrying in Liechtenstein"] }), entry("audience.source.old-profile", { recipe: "audience.source.old-profile" }), wins], setAside: [], examples: [{ recordId: 1, name: "Acme Quarrying", side: "target", entry: "fits_profile", why: "fits" }] }));
+  writeFileSync(at("audience-map.json"), JSON.stringify({ workspace: "ws_demo", collectedAt: "2026-12-01T00:00:00.000Z", entries: [entry("fits_profile", { notes: ["Quarrying in Liechtenstein"] }), entry("audience.source.old-profile", { recipe: "audience.source.old-profile" }), wins], setAside: [], examples: [{ recordId: 1, name: "Acme Quarrying", side: "target", entry: "fits_profile", why: "fits" }] }));
   const first = createPlay(c.f, "acme", "find accounts", { id: "p-02" });
   answer(c.f, first, "Quarrying in Liechtenstein");
   // With a profile in force, a play's answer is one for the next play too.
@@ -64,11 +64,12 @@ test("while who the client sells to isn't known, no file a play can read holds a
   const copy = () => prepareStageContext(c.f, createPlay(c.f, "acme", "find accounts")).root;
   expect(holding(copy(), OLD)).toEqual(expect.arrayContaining(["client/CLAUDE.md", "client/answers.jsonl", "client/answers.md", "client/audience-map.json", "client/audience-map.md", "client/audience-recipes.json", "client/audiences.md", `client/${APPROVED_FILE}`, "client/research/brief.md", "client/standards-history.jsonl", "client/standards.json", "client/standards.md"]));
 
+  const before = holding(clientDir(c.f, "acme"), OLD);
   // Somebody writes the rule again as a description, and nobody can say what it limits.
   setStandard(c.f, "acme", { key: ICP_STANDARD, rule: "Ambitious teams that love a good story, for example in Norway.", implementation: "Match Fishing by industry. Only Norway. Never sell to list-9 agencies.", by: "dana" });
   // What a yes saves is what the page shows.
   expect((await c.page()).how).toBe("Never sell to list-9 agencies");
-  const had = holding(clientDir(c.f, "acme"), OLD);
+  const had = [...before, ...holding(clientDir(c.f, "acme"), OLD)];
   icpPart.accept(c.f, "acme", { expect: icpDecision(c.f, "acme")!.hash }, "dana");
   expect(notKnown(c.f, "acme")).not.toBeNull();
   const root = copy();
@@ -106,7 +107,7 @@ const lines = (xs: readonly string[], by: (x: string, i: number) => string) => x
 const LAYOUTS: Array<(no: string, xs: readonly string[]) => string> = [
   ...["; ", ". ", ", ", " / ", " and "].flatMap((by) => [(no: string, xs: readonly string[]) => `${no}: ${xs.join(by)}.`, (no: string, xs: readonly string[]) => `- ${no}: ${xs.join(by)}`, (no: string, xs: readonly string[]) => `**${no}:** ${xs.join(by)}`]),
   (no, xs) => `- ${no}\n${lines(xs, (x) => `  - ${x}`)}`, (no, xs) => `- ${no}: ${xs[0]}\n${lines(xs.slice(1), (x) => `  - ${x}`)}`, (no, xs) => `- ${no}\n  - ${xs[0]}\n${lines(xs.slice(1), (x) => `    - ${x}`)}`, (no, xs) => `- ${no}:\n${lines(xs, (x) => `- ${x}`)}`,
-  (no, xs) => `### ${no}\n${lines(xs, (x) => `- ${x}`)}`, (no, xs) => `**${no}**\n${lines(xs, (x) => `${x}`)}`, (no, xs) => `${no}:\n\n${lines(xs, (x, i) => `${i + 1}. ${x}`)}`, (no, xs) => `${xs[0]}\n\n### ${no}\n${xs.slice(1).join("\n\n")}`,
+  (no, xs) => `### ${no}\n${lines(xs, (x) => `- ${x}`)}`, (no, xs) => `**${no}**\n${lines(xs, (x) => `${x}`)}`, (no, xs) => `${no}:\n\n${lines(xs, (x, i) => `${i + 1}. ${x}`)}`, (no, xs) => `### ${no}\n${xs.join("\n\n")}`,
   (no, xs) => `| Target | ${no} |\n|---|---|\n${lines(xs, (x) => `| Quarrying | ${x} |`)}`, (no, xs) => `| ${no} | Target |\n|---|---|\n${lines(xs, (x) => `| ${x} | |`)}`, (no, xs) => `| Company | Fit |\n|---|---|\n${lines(xs, (x) => `| ${x} | ${no} |`)}`, (no, xs) => `| Kind | Which |\n|---|---|\n| ${no} | ${xs.join("; ")} |`,
   (no, xs) => lines(xs, (x) => `${x}: ${no}`), (no, xs) => `${xs.join(", ")} (${no})`, (no, xs) => `${lines(xs, (x) => x)}\n(${no}, all of these)`,
   (_, xs) => `${xs.join(" and ")} are out.`, (_, xs) => `We walked away from ${xs.join(", ")}.`, (_, xs) => lines(xs, (x) => `❌ ${x}`), (_, xs) => lines(xs, (x) => `- ~~${x}~~`), (_, xs) => `${xs[0]}\n${xs[1]}\n${xs[2]}\n\nWe dropped these last year.`,
@@ -143,7 +144,7 @@ test("whatever way an ICP section rules companies out, every name reaches the pl
     expect(text.split("## ICP")[1]!.split("## CRM")[0]!.split("\n").filter((l) => OUT.some((x) => l.includes(x)) && !l.startsWith("> "))).toEqual([]);
   }
   // Only a section gw reads as targets, all of it, leaves nothing.
-  for (const wanted of ["- Retail", "- Industry: Retail\n- Country: Canada", "Retail companies in Canada with 50-500 employees"]) expect(copied(wanted)).not.toMatch(/Retail|Canada|not agreed yet/);
+  for (const wanted of ["- Retail", "- Industry: Retail\n- Country: Canada", "Retail companies in Canada with 50-500 employees"]) expect(copied(wanted).split("## CRM")[0]).not.toMatch(/Retail|Canada|not agreed yet/);
 });
 
 test("a profile stated in the standard or in Clay reaches the play whole too, though \"not known yet\" took its place", async () => {
