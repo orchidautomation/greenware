@@ -188,7 +188,10 @@ function recommendationIn(lines: string[]): Said {
     const before = text.slice(0, m.index);
     if (["", ")"].includes(text.charAt(m.index + word.length))) return false;
     if (/^(?:I|we)\b/i.test(word)) return !/(?:\b(?:not|never|nothing)\b|n['’]t\b)(?:\s+\w+){0,3}\s*$|(?:^|[.?!\n]\s*)(?:only )?(?:if|unless|once|until|when)\b[^.?!\n]*$/i.test(before);
-    return !before.trim() || /[.?!;:|·]\s*$/.test(before) || (/[,(–—-]\s*$/.test(before) && word.includes(":")) || (/\n\s*$/.test(before) && !/^[a-z]/.test(word));
+    // Read from the end: a text that says "recommends" thousands of times is gone over once.
+    const end = before.trimEnd();
+    const last = end.slice(-1);
+    return !end || ".?!;:|·".includes(last) || (",(–—-".includes(last) && word.includes(":")) || (before.slice(end.length).includes("\n") && !/^[a-z]/.test(word));
   });
   if (rec) {
     const said = oneLine(after(rec)).replace(/^(?:is|would be) (?:to )?/i, "");

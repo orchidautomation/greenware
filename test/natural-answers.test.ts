@@ -7,10 +7,10 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { type ApprovalComment, decideGate } from "../src/core/gates.ts";
+import { type ApprovalComment } from "../src/core/gates.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { maestroBrief } from "../src/herdr/maestro.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

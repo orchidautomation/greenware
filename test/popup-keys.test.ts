@@ -7,13 +7,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { approvalPath, correctReading, decideGate, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, correctReading, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, listPlays, loadPlay, loadReading, type PlayRef, playDir } from "../src/core/play.ts";
 import { answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { gatesPopup, ideaPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

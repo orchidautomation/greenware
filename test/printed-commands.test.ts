@@ -204,6 +204,7 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   expect(flagsOf(between(beside, /To send everything back and review the replan yourself: /, ". To keep"))).toEqual(sorted([...same, ["comment", `${limit}; only US`]]));
   saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
   vague("reject", "A", "--no-run --without-list dnc");
+  paste(`gw show ${REF}`);
   expect(paste(`gw approve ${REF} --gate A --no-run --without-list dnc`).code).toBe(0);
   await advance(t.f, ref, { runner });
   // A draft that no longer matches is named by a deeper check, and its command holds back too.

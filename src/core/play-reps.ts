@@ -42,7 +42,7 @@ import { readSnapshot, shownSnapshot, snapshotMismatch, snapshotOf } from "./sna
 
 /** Whether the plan routes to the client's reps: its graph has the step. */
 export const routesToReps = (dir: string): boolean => !!planGraph(dir)?.graph.nodes.some((n) => isWho(n.name));
-const usesReps = (f: Factory, play: PlayState): boolean => play.deliverable === "workflow" && routesToReps(playDir(f, play));
+export const usesReps = (f: Factory, play: PlayState): boolean => play.deliverable === "workflow" && routesToReps(playDir(f, play));
 const listed = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // ---------------------------------------------------------------------------------------------------------------------

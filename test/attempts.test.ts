@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { builtByStamp, formatStamp, showJson } from "../src/cli/views.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, setStatus, type PlayRef } from "../src/core/play.ts";
 import { VERSION } from "../src/version.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { previewCuts } from "../src/core/cuts.ts";
-import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, isGateApproved, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
@@ -13,7 +13,7 @@ import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { cutShort, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { cutShort, decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -79,9 +79,11 @@ test("Gate A requires exactly the declared uses, not a normal approval, standing
   expect(applyAutoApprove(t.f, ref)).toBe(false);
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: ["source:t_unknown"] }));
+  reviewGate(t.f, ref, "A");
   expect(() => approve("source:t_unknown")).toThrow(/could not confirm existing table/);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: [source, destination] }));
+  reviewGate(t.f, ref, "A");
   const r = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "approve", "acme/table-play", "--gate", "A", "--allow-table", source, "--allow-table", destination, "--no-run"], {
     env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
   });

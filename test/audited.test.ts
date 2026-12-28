@@ -155,7 +155,7 @@ test("an approval without --expect covers the whole review last shown: a changed
   // Not one Audit wrote, so only the review's own hash can tell.
   put("verification.md", `${readFileSync(file("verification.md"), "utf8")}\nEvery row passed.\n`);
   const said = refused();
-  expect(said).toStartWith("Gate B: nothing was approved, because it changed since the review last shown:\n- verification.md changed\n");
+  expect(said).toStartWith("Gate B: nothing was approved, because it changed since the review last shown. Changed: verification.md.\n");
   expect(said).toContain("The review now:");
   const hash = /--expect ([0-9a-f]{64})/.exec(said)![1]!;
   expect(approve(hash).review?.hash).toBe(hash);

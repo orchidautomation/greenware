@@ -1,3 +1,4 @@
+import type { ApprovalStep } from "./setup.ts";
 import { createHash } from "node:crypto";
 import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
@@ -12,6 +13,16 @@ import { printable } from "./printable.ts";
  * import it from.
  */
 export class FactoryError extends Error {}
+
+/**
+ * An approval refused for want of one more thing from the person. The popup and the board ask `step` and approve again.
+ * It stands here because gates.ts and setup.ts both extend it, and import each other.
+ */
+export class StepNeeded extends FactoryError {
+  constructor(message: string, readonly step?: ApprovalStep) {
+    super(message);
+  }
+}
 
 /** A mistake in how gw was called or configured from the environment (unknown flag, bad value, mistyped override): exit 2. */
 export class UsageError extends FactoryError {

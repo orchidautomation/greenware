@@ -7,10 +7,10 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FactoryError } from "../src/core/factory.ts";
-import { decideGate, openDecisions } from "../src/core/gates.ts";
+import { openDecisions } from "../src/core/gates.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 /**

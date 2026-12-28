@@ -8,7 +8,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, clientDir, FACTORY_GITIGNORE, loadClient } from "../src/core/factory.ts";
 import { draftDrift } from "../src/core/freeze.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { hideFilter } from "../src/core/kept-filter.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
@@ -18,7 +18,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { standardsIn } from "../src/core/standards.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideRead as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Audience filters that list opt-outs: a person sees them at Gate A, gw compares them whole, and no committed file has them (ORCHID-765). */
 setDefaultTimeout(120_000);
@@ -97,7 +97,7 @@ describe("a saved audience the plan changes", () => {
     writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { entityType: "companies", name: "[GREENWARE] Said no", role: "suppression", description: "who said no", query: `count from companies where domain = "${STOP}"`, filter: said }] }));
     const plan = join(playDir(t.f, ref), "plan.md");
     writeFileSync(plan, readFileSync(plan, "utf8").replace(/(\n## Audiences\n[\s\S]*?\|[-| ]+\|\n)/, "$1| suppression | `[GREENWARE] Said no` | audience.suppression.said-no | new | who said no | no candidate fits: nothing saved holds who said no | 1 |\n"));
-    expect(() => approveA()).toThrow("0 records");
+    expect(() => readBy(approveA)).toThrow("0 records");
     decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "[GREENWARE] Said no: ok", asIs: true });
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });

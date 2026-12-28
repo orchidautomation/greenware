@@ -6,7 +6,6 @@ import { advance, recoverInterrupted, resetForRetry } from "../src/core/engine.t
 import { ledgerPath } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
 import { acquireLease, hostName, inspectRun, leasePath } from "../src/core/lease.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -14,7 +13,7 @@ import type { PlayWait } from "../src/core/schemas.ts";
 import { goesOnByItself, stillGoesOn, stillInTurn } from "../src/core/wait-out.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // ORCHID-761: a play whose process died, or whose wait or login is over, goes on by itself, once.

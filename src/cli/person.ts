@@ -76,7 +76,7 @@ export async function askingOfAddresses<T>(run: (address: readonly string[]) => 
 
 /**
  * Runs an approval that may hold a reason in the person's own words (ReasonShown). At a terminal gw shows what it accepts
- * and the reason, word for word, and one plain yes approves exactly what the printed command would; Enter is a no. Without
+ * and the reason, word for word, and asks once, naming everything the yes accepts: it approves exactly what the printed command would. Enter is a no. Without
  * a terminal the refusal stands, with that command. Null: a no.
  */
 export async function withReason<T>(run: (yes: ApprovalFlags) => Promise<T | null>, at: Terminal = here()): Promise<T | null> {
@@ -92,7 +92,10 @@ export async function withReason<T>(run: (yes: ApprovalFlags) => Promise<T | nul
   const asker = at.ask();
   let yes: boolean;
   try {
-    yes = yesOr(await asker.question("Approve with that on record? [y/N] › "), false);
+    // The question names all of it: the yes accepts more than the reason explains.
+    const { accepts } = back;
+    const what = accepts.length ? `, accepting ${accepts.length === 1 ? "" : `${accepts.length} things: `}${visible(accepts.join("; "))}` : "";
+    yes = yesOr(await asker.question(`Approve with that on record${what}? [y/N] › `), false);
   } finally {
     asker.close();
   }

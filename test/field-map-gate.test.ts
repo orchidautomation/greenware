@@ -5,7 +5,7 @@ import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { checkFieldMap, fieldDuplicates, type FieldMap } from "../src/core/fields.ts";
-import { applyAutoApprove, decideGate, gateApprovalProblem, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, gateApprovalProblem, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -14,7 +14,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { withClientFields } from "./field-facts.ts";
 import { consentAsks } from "../src/core/gate-asks.ts";
-import { cutShort, type TempFactory, tempFactory } from "./helpers.ts";
+import { cutShort, decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-286: Plan refuses a duplicate of a mapped field, and Gate A binds the map.
 let t: TempFactory;

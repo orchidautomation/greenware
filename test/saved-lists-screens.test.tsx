@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate, reviewGate } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, ReasonShown, reviewGate, showWordsBack } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { suppressionListHash, readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
@@ -82,6 +82,11 @@ test("both gates draw the saved lists on the command line and on the board, each
   // Both are the person's to answer, and the yes is for these lists.
   expect(() => approveShown(t.f, ref, waive)).toThrow("--without-list");
   expect(() => approveShown(t.f, ref, { ...waive, withoutLists: ["partners"] })).toThrow("customers");
+  // So does the question at a terminal name each.
+  const accepts = (d: GateDecision) => {
+    try { return showWordsBack(t.f, loadPlay(t.f, ref), d, d, [{ flag: "--waive-gold", words: "x" }]); } catch (e) { return (e as ReasonShown).accepts.filter((x) => x.includes("opt-out list")); }
+  };
+  expect(accepts({ gate: "A", decision: "approved", expectedArtifactHash: reviewGate(t.f, ref, "A").hash, ...waive, withoutLists: ["customers", "partners"] })).toEqual(["the opt-out list customers not applied", "the opt-out list partners not applied"]);
   approveShown(t.f, ref, { ...waive, withoutLists: ["customers", "partners"], by: "sam" });
 
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
@@ -99,6 +104,8 @@ test("both gates draw the saved lists on the command line and on the board, each
   save("resellers", "wonka.example");
   const yes = { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true } as const;
   expect(() => decideGate(t.f, ref, { ...yes, confirmed: [yes.acceptUnverified], expectedArtifactHash: read })).toThrow("resellers was saved again");
-  decideShown(t.f, ref, { ...yes, expectedArtifactHash: reviewGate(t.f, ref, "B").hash });
+  const now = { ...yes, expectedArtifactHash: reviewGate(t.f, ref, "B").hash };
+  expect(accepts(now)).toEqual(["the opt-out list partners not applied", "the opt-out list resellers not applied"]);
+  decideShown(t.f, ref, now);
   expect((await advance(t.f, ref, { runner })).status).toBe("done");
 });

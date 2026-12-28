@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { spentRecordPath } from "../src/core/spent-record.ts";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, reviewGate } from "../src/core/gates.ts";
+import { type GateDecision, loadApproval, type ReasonShown, reviewGate, showWordsBack } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -12,7 +12,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, readBy, type TempFactory, tempFactory, planRow } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, readBy, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 /** The steps a person has to look at, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
 // A whole play, from idea to Document: about 40 seconds on a free machine.
@@ -247,4 +247,16 @@ test("an agent whose Claygent first shows up in Build, and that Clay doesn't sho
   // Nobody planned it. Then why it stays off and how to turn it on, and the list further down doesn't mark the step again.
   const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "B");
   expect(lines.slice(lines.findIndex((l) => l.text === "WHEN YOU APPROVE, THIS GOES LIVE")).filter((l) => l.tone === "warn").map((l) => l.text.trim())[0]).toBe('"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.');
+  // The question at a terminal names it, the approval holds it, and YOUR ANSWER lists it (consents.ts).
+  const d: GateDecision = { gate: "B", decision: "approved", expectedArtifactHash: reviewGate(t.f, ref, "B").hash, ackNoStandards: true, confirmed: [] };
+  let back: unknown;
+  try {
+    showWordsBack(t.f, loadPlay(t.f, ref), d, d, [{ flag: "--comment", words: "fine" }]);
+  } catch (e) {
+    back = e;
+  }
+  expect((back as ReasonShown).accepts).toEqual(["no client standards", '"Partner check" staying off']);
+  expect(lines.slice(lines.findIndex((l) => l.text === "YOUR ANSWER")).map((l) => l.text.trim())).toContain('"Partner check" stays off after publishing: `partners` is "off" and the step needs "on"');
+  decideGate(t.f, ref, d);
+  expect(loadApproval(t.f, ref, "B")!.staysOff!.map((x) => x.name)).toEqual(["Partner check"]);
 });

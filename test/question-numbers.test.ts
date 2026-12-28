@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ApprovalComment, decideGate, isGateApproved, openDecisions, ownNumbers } from "../src/core/gates.ts";
+import { type ApprovalComment, isGateApproved, openDecisions, ownNumbers } from "../src/core/gates.ts";
 import { showJson } from "../src/cli/views.ts";
 import { FactoryError } from "../src/core/factory.ts";
 import { askedIn, followable, openInSpec, personsWords } from "../src/core/open-decisions.ts";
@@ -14,7 +14,7 @@ import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 

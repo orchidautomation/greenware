@@ -8,7 +8,7 @@ import { type RunHereOptions, runHere } from "../src/cli/drive.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, recoverInterrupted, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { hostName } from "../src/core/lease.ts";
 import { nextStep, waysNamed } from "../src/core/next.ts";
@@ -20,7 +20,7 @@ import { runWatch } from "../src/herdr/watch.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, factoryAtGateA, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: what a play that goes on by itself may never do: pay twice, pass a limit set meanwhile, use up agent runs
 // on an outage, or start long after anyone expects it.

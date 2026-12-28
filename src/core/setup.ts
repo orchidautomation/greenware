@@ -11,7 +11,7 @@ import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readFile, readJson, sha256, zodIssues } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, StepNeeded, zodIssues } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { addressRule, refuseAddresses } from "./kept-addresses.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
@@ -25,7 +25,7 @@ import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
 import { type GivenValue, seenInDraft } from "./draft-values.ts";
-import { type GateDecision, loadApproval } from "./gates.ts";
+import { type GateDecision, loadApproval, stillShown } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { printable } from "./printable.ts";
@@ -582,7 +582,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}), ...(opts.noValue ? { noValue: true as const } : {}) };
   // Under the play's lease (re-entrant for an engine caller that holds it), so no run starts and rewrites setup.json
   // between the read above and this write. Every other field stays exactly as the engine signed it.
-  withPlayLease(f, ref, () => {
+  const record = () => {
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
     const external = raw.external.map(({ kept: was, noValue: _n, ...x }) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at, ...(opts.noValue ? { noValue: true } : {}), ...(kept ? { kept } : {}) } : { ...x, ...(was ? { kept: was } : {}), ...(_n ? { noValue: _n } : {}) }));
@@ -590,7 +590,9 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     writeSignedRecord(f, p, "setup.json", { ...rest, external, ...(oldSignals.length ? { oldSignals } : {}) });
     appendEvent(f, ref, "note", { todoDone: done });
     refreshOwedDocs(f, ref);
-  });
+  };
+  // A to-do done, with nothing to give, leaves the review they read as it was. A value is news to it.
+  withPlayLease(f, ref, () => (value === null ? stillShown(f, ref, record) : record()));
   return done;
 }
 
@@ -753,13 +755,6 @@ export interface ApprovalStep {
   gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
 }
 
-/** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */
-export class StepNeeded extends FactoryError {
-  constructor(message: string, readonly step?: ApprovalStep) {
-    super(message);
-  }
-}
-
 export class FieldBudgetError extends StepNeeded {}
 
 /** A saved audience whose filter differs from the one the play's plan reviewed. */
@@ -806,8 +801,8 @@ export interface AudienceConsent {
   shownFields?: readonly string[];
   /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
   wasShown?: (change: SavedAudienceChange) => boolean | "reach";
-  /** Put these changes on the gate's list, and give the command that approves with them and what else that covers: a refusal shows all of it. */
-  showInstead?: (changes: SavedAudienceChange[]) => { command: string; covers: string[] };
+  /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
+  showInstead?: (changes: SavedAudienceChange[]) => { /** The review as it is now, which the refusal prints with the command. */ review: string[]; command: string };
   /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
   preview?: (changes: SavedAudienceChange[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
@@ -1020,9 +1015,10 @@ export function applySetup(
   }
   /** The refusal to change a saved audience the person hasn't said yes to as it is now: `why`, the change as it is now, and the command that agrees to it. */
   const ask = (why: string, now: SavedAudienceChange[]) => {
-    const { command, covers = [] } = consent.showInstead?.(now) ?? {};
+    const instead = consent.showInstead?.(now);
+    const command = instead?.command;
     // A short place shows the reason alone, so it leaves out the words that lead in to the change.
-    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}${covers.length ? `\nA yes here also covers this:\n${covers.join("\n")}` : ""}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
+    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}${instead ? `\n${instead.review.join("\n")}` : ""}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
   };
   const reachMoved = (c: AudienceChange) => `The live plays that the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) starts or feeds changed after you were shown them, so its filter wasn't replaced and nothing was approved. This is the change now:`;
   const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;

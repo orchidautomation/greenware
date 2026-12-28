@@ -7,13 +7,12 @@ import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { type DraftNode, type FieldMap, fieldWriteErrors } from "../src/core/fields.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-286: what a built draft writes to Audiences, against the client's field map.
 let t: TempFactory;

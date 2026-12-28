@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { loadApproval, ruledAtGateA, setAside } from "../src/core/gates.ts";
+import { loadApproval, reviewGate, ruledAtGateA, setAside } from "../src/core/gates.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { linesOf } from "../src/core/reasons.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -171,6 +171,7 @@ type Then = "approve" | "as is";
 const SURFACES = {
   "gw approve": async (answer: string, then: Then) => {
     const f = copy();
+    reviewGate(f, REF, "A"); // read with gw show
     const env = { ...process.env, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1" };
     const run = Bun.spawn(["bun", join(import.meta.dir, "../src/cli/main.ts"), "approve", "acme/p-01", "--gate", "A", "--no-run", "--comment", answer, ...(then === "as is" ? ["--as-is"] : [])], { cwd: f.root, env, stdout: "pipe", stderr: "pipe" });
     const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
