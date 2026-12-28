@@ -77,7 +77,7 @@ acme/p-01 was not started: its idea names globex too. If it is for acme: gw run 
 
 `--from` starts the saved words for globex, unchanged, and stops `acme/p-01`. If the new play can't be created, `acme/p-01` keeps waiting.
 
-The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
+The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout. In a `next:` line with a `→`, the words before it say what to do, and the command to paste comes after it.
 
 - `--id <play-id>` names the play (otherwise one is made from the idea, usually without the email addresses and phone numbers in it).
 - An email address in the idea that may be a rep's is [asked about once](/reference/cli#an-email-address-in-your-words) before the play starts, because the idea goes to git with it.
@@ -111,6 +111,8 @@ gw idea acme --workbook wb_demo1 --id lookalikes-wb
 ```
 
 Compare the tables with the workbook in Clay before you go on. To change something on the way, say so after the id: `gw idea acme --workbook wb_demo1 'same job, but daily'`. Add `--table t_look1` to read one table only.
+
+Both commands need a real Clay workspace. Simulated Clay has no workbooks: on a practice factory the list is refused, and `gw idea --workbook` answers `Clay couldn't read workbook …` and starts nothing.
 
 This is a rebuild, not a copy. Clay has no command that converts a workbook, so the play goes through the usual stages and builds a new workflow from the workbook's logic. Plan has to say what becomes of every column, in `conversion.json`: a node, a trigger, a function you already have, a step a person does, or dropped. A column it leaves out sends the plan back. Gate A counts them and names each one the workflow won't do:
 
@@ -164,7 +166,7 @@ The `next:` command settles every open question with the default printed under i
 ```bash
 gw answer acme/lookalikes-01 Q1 'US only, 100-2000 employees'
 gw answer acme/lookalikes-01 Q2 -                  # "-", "default" or "skip" take the default
-gw answer acme/lookalikes-01 --defaults            # every open question takes its default
+gw answer acme/lookalikes-01 --defaults            # every open question takes its default, not an earlier standing answer
 gw answer acme/lookalikes-01 Q3 'Closed Won, any amount' --standing   # holds for every later play of this client
 ```
 
@@ -1207,12 +1209,16 @@ gw: Nothing was approved: "yes but only US" isn't a plain yes, and approving sta
 - **You want what the gate shows, now:** run the command that ends in `--as-is`. Your words are kept next to the approval and change nothing.
 - **You want to wait:** run neither. The play stays at the gate until you decide.
 
+When a yes also accepts something, such as test data that is missing, the refusal lists it before the commands, under `A yes here also covers this:`. The command that ends in `--as-is` accepts that too.
+
 The same happens at Gate B:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate B --comment 'hold off until the client signs' --ack-no-standards
-gw: Nothing was approved: "hold off until the client signs" isn't a plain yes, and approving publishes the draft right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs".
+gw: Nothing was approved: "hold off until the client signs" isn't a plain yes, and approving publishes the draft right away. It also needs your yes to one thing by name, which the command below gives: A2, not confirmed on real records: … (--accept-unverified). To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --accept-unverified "Accepted without confirmation on real records: A2" --ack-no-standards --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs".
 ```
+
+`It also needs your yes to one thing by name` means that the `--as-is` command has a flag you didn't type, here for A2. Running it accepts that as well.
 
 Expect the odd refusal of a comment you meant as a yes, such as "yes, and thanks to Sam". It costs one flag. Approving with `--as-is` says what became of your words, and, at Gate A, how to turn them into a change after all (`--json` has the same in `comment`):
 
@@ -1552,13 +1558,16 @@ When the source can't be counted, Gate B says that instead:
 ```txt
 acme/lookalikes-01 is at Gate B: Nothing was confirmed on real records: 0 of 4 checks, though 3
 real records were tested.
+  · Tested on 3 real records. How many the source holds isn't known: not every trigger runs on a saved
+    audience.
   · Of the 4 checks: 1 on real records but resting on something simulated Clay assumed, 2 by reading the
     workflow, 1 not confirmed.
   · Verify says of A2: insufficient matching gold/closed_won.csv rows for the temporal backtest.
   · Publishing turns on its trigger (audience_scheduled) and changes node "Play settings"
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin27
-  · holdout A2 had no gold data at Gate A
+  · Publish then applies 1 go-live edit from golive.md
+  · holdout A2 had no gold data at Gate A: not checked, because you went ahead without past results (A2)
   · --accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards
     (no client standards apply) required
 ```
@@ -1582,6 +1591,7 @@ READ THIS FIRST
     "merged into `Hard ICP filters + fit >= 70` so one conditional routes both rejections"
 VERDICT
   4 of 4 checks were confirmed on real records.
+  Tested on a sample: 3 of the 106 people in the source.
   All 4 checks passed. 3 real records tested
   What each passed check rests on, in Verify's words: gw show acme/outreach --details
   Audit: passed, 1 finding below
@@ -1693,6 +1703,8 @@ In a clone on another computer, `gw show` says where they are, with the command 
 The whole error of "Rank" in run wfr_12 is on the computer that ran the test; gw clay workflows runs get wfr_12
 --nodes reads it from Clay.
 ```
+
+In a factory with more than one client, that command needs the client: `gw clay --client <client> workflows runs get <run> --nodes`. Without it, `gw` answers `client_ambiguous` and reads nothing.
 
 What Clay says when it refuses a draft is kept the same way ([below](#when-clay-refuses-to-publish)).
 
@@ -2296,7 +2308,7 @@ Kept on this computer, in no file git takes: Clay said of the draft: Cannot publ
 companies": input "limit" is not valid
 ```
 
-On another computer `gw show` prints the `gw clay workflows graph validate` command that asks again.
+On another computer `gw show` prints the `gw clay workflows graph validate` command that asks again. With more than one client in the factory, put `--client <client>` after `gw clay`.
 
 What happens depends on why:
 
@@ -2314,7 +2326,7 @@ What happens depends on why:
 
 A function or routine play goes the same way when Clay refuses to convert its group. If Clay held the conversion for approval, you decide the request in Clay and `gw retry` reads your decision; after a denial, `gw reopen <client>/<play> --gate B` is the way on.
 
-A publish can land late, after Clay refused the next one. So Greenware reads the workflow again before Build gets the draft, before Gate B asks you, when you approve, and when you stop the play. If a version turns out to be live, it stops and says so: unpublish it in Clay and `gw retry`, or keep it and end the play with `gw stop`.
+A publish can land late, after Clay refused the next one. So Greenware reads the workflow again before Build gets the draft, before Gate B asks you, when you approve, and when you stop the play. If the play is still at Publish and the version live is the one you approved, leave it: `gw retry` records it. Otherwise the play stops and says so: unpublish it in Clay and `gw retry`, or keep it and end the play with `gw stop`.
 
 For a refused draft, `gw approve` runs on to the next question instead of stopping:
 
@@ -2343,14 +2355,14 @@ A publish can time out and still go live later, with the draft as it is by then.
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
 
 ```text
-Publish: publish failed: "Find similar companies": a value isn't one Clay takes (gw show acme/p-01 has Clay's own
-words). A publish sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
+Publish: publish failed: "Find similar companies": a value isn't one Clay takes (Clay's own words: gw show
+acme/p-01). A publish sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
 the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live and no request to publish it
 waits there, record that: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or
 if one is live, gw retry acme/p-01
 ```
 
-In a workspace that holds publishes for approval, a request nobody decided works the same way: approving it would still publish the refused draft. Deny it in Clay, then `gw retry`.
+In a workspace that holds publishes for approval, a request nobody decided works the same way: approving it would still publish the refused draft. Deny it in Clay first, and only then `gw retry`: a `gw retry` before that can publish the play, because gw then approves the request itself.
 
 Clay's reason can be about an account and still be the draft. Then you decide, and the message has both ways on:
 
@@ -2362,6 +2374,20 @@ draft. If it's the draft after all: Clay approval aar_held1 is undecided, and ap
 this draft. Deny aar_held1 in Clay. Then gw reopen acme/p-01 --gate B --comment "<what Build should change in
 the draft>"
 ```
+
+#### Published, but Clay didn't show it
+
+Sometimes the publish goes through and Clay doesn't answer when Greenware reads it back. The approved version is live, and the play stops as `blocked` because nothing is on record yet:
+
+```text
+Publish: wf_twin1 is live at the approved snapshot snap_twin34, and a read of what it runs with failed (cannot read
+the draft's graph (graph get exit 81)). gw recorded nothing. gw retry acme/p-01 reads it again: while that version is
+live, it records it and publishes nothing
+```
+
+Leave it live: don't pause or unpublish it. Look at it in Clay, then `gw retry` records it.
+
+When Clay didn't even show which version is live, the stop says `Clay accepted the publish, but cannot read wf_twin1 to see whether it is published`. `gw show` then names the snapshot Gate B approved. If that one is live in Clay, leave it and `gw retry`. Unpublish only another one.
 
 #### Which opt-out lists it holds
 
@@ -2585,6 +2611,9 @@ Nothing was published, and the earlier approval no longer counts. (When [an earl
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's own words in `gw show <client>/<play>`, then run the command the message ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "Clay shows a version live that Gate B didn't approve" | Somebody published or edited the workflow in Clay, or changed its schedule or another setting. Pause it with `gw pause`, unpublish it in Clay, then `gw retry`; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#clay-shows-a-version-live-that-gate-b-didnt-approve)) |
+| `blocked` at Publish: "a read of what it runs with failed", or "Clay accepted the publish, but cannot read …" | Leave the version Gate B approved live. Look at it in Clay, then `gw retry` records it and publishes nothing more ([details](#published-but-clay-didnt-show-it)) |
+| `blocked` at Publish: "Clay couldn't show all the settings it runs with" | Pause it with `gw pause`, put right in Clay what the message names, then `gw retry` ([details](/reference/troubleshooting#clay-couldnt-show-all-the-settings-it-runs-with)) |
+| `blocked` at Publish: "Clay approval … is undecided, and approving it would still publish this draft" | Deny that request in Clay first, then `gw retry`. A `gw retry` before that can publish the play ([details](/reference/troubleshooting#clay-approval--is-undecided-and-approving-it-would-still-publish-this-draft)) |
 | `blocked` at Publish: "The approved version is live, and gw can't confirm the settings it runs with" | Somebody deleted a trigger from the draft right after the publish. Pause it with `gw pause`, unpublish it in Clay, then run the `gw reopen … --gate B` in the message; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#the-approved-version-is-live-and-gw-cant-confirm-the-settings-it-runs-with)) |
 | `done`, and "still paused by gw's record" | Nothing starts it: publishing never undoes a `gw pause`. When it should run, `gw resume <client>/<play>` in your own terminal |
 | `done`, and "a pause or resume of it didn't finish, so part of it may be running" | `gw check <client>` says what runs. Then `gw resume <client>/<play>` to start the rest, or `gw pause <client>/<play>` to stop it ([details](/reference/troubleshooting#a-pause-or-resume-of-it-didnt-finish-so-part-of-it-may-be-running)) |
@@ -2727,13 +2756,16 @@ $ gw accept acme/lookalikes-01 --comment 'Data credits only is fine here; the se
   comment: Data credits only is fine here; the sender is Sam
 acme/lookalikes-01 is at Gate B: Nothing was confirmed on real records: 0 of 4 checks, though 3
 real records were tested.
+  · Tested on 3 real records. How many the source holds isn't known: not every trigger runs on a saved
+    audience.
   · Of the 4 checks: 1 on real records but resting on something simulated Clay assumed, 2 by reading the
     workflow, 1 not confirmed.
   · Verify says of A2: insufficient matching gold/closed_won.csv rows for the temporal backtest.
   · Publishing turns on its trigger (audience_scheduled) and changes node "Play settings"
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin32
-  · holdout A2 had no gold data at Gate A
+  · Publish then applies 1 go-live edit from golive.md
+  · holdout A2 had no gold data at Gate A: not checked, because you went ahead without past results (A2)
   · --accept-unverified "Accepted without confirmation on real records: A2" required
   · 2 findings accepted by a person
 ```

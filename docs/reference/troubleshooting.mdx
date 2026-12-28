@@ -373,6 +373,14 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 The id isn't in this client's pinned workspace: it is mistyped, or the workbook belongs to another client. `gw clay --client <client> workbooks list` prints the ids there. A failed read of any one table also starts nothing, because half a workbook would be rebuilt wrong: run the same command again.
 
+### "Workbook … has no table …", or "--workbook takes a workbook's id"
+
+Nothing was started. A workbook's id starts with `wb_` and a table's with `t_`. The first message lists the tables the workbook has: use one of those ids after `--table`, or leave `--table` out to read them all. `gw clay --client <client> workbooks list` prints the workbooks.
+
+### "Clay couldn't read workbook …, so nothing was started"
+
+The words in brackets are Clay's. When Clay was slow or unreachable, run the same command again. `simulated Clay doesn't model …` means that the factory runs on simulated Clay, which has no workbooks, so trying again doesn't help: `gw idea --workbook` needs the client's live Clay.
+
 ### "conversion.json: nothing says what becomes of … columns"
 
 A play that rebuilds a workbook must account for every column in `source-workbook.json`. Plan gets this error back and fixes it on its next attempt. If the play stops as `manual`, `gw retry <client>/<play>` runs Plan again.
@@ -1150,7 +1158,7 @@ Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an
 The whole error of "Rank" in run wfr_12 is on the computer that ran the test; gw clay workflows runs get wfr_12 --nodes reads it from Clay.
 ```
 
-What a failing step said can hold a contact's email, name or phone number, so git never takes it. This computer has a clone of the play, without that file (`plays/<client>/<play>/.greenware/errors.jsonl`). Run `gw show` on the computer that ran the test, or read the run from Clay with the command in the line. "What Clay said of the draft is on the computer that asked it" is the same for a draft Clay refused: the command asks Clay again. Don't commit that file or paste an error into a comment: comments are saved with the play.
+What a failing step said can hold a contact's email, name or phone number, so git never takes it. This computer has a clone of the play, without that file (`plays/<client>/<play>/.greenware/errors.jsonl`). Run `gw show` on the computer that ran the test, or read the run from Clay with the command in the line. In a factory with more than one client, put `--client <client>` after `gw clay`, or the command answers `client_ambiguous`. "What Clay said of the draft is on the computer that asked it" is the same for a draft Clay refused: the command asks Clay again. Don't commit that file or paste an error into a comment: comments are saved with the play.
 
 ### Verify says rows were left by an older Greenware
 
@@ -2068,11 +2076,24 @@ Greenware goes by Clay's words, so read them in `gw show <client>/<play>`. "Tool
 
 Also "was recorded as happened, but Clay shows no version of it live, so it may still go live".
 
-A publish of this draft timed out or failed without an answer, or somebody approved a request that shows no result, and Clay has refused the draft since. If the open one lands, it publishes the draft as it is then, so Build doesn't get it, however long ago the publish was sent. Look at the workflow in Clay:
+A publish of this draft timed out or failed without an answer, or somebody approved a request that shows no result. It can still land, however long ago it was sent, and then it publishes the draft as it is by then. So when Clay has refused the draft since, Build doesn't get it yet. Look at the workflow in Clay:
 
-- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each. An answer covers the one call it names: a later publish without an answer asks again, also when Clay held both on the same request.
+- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. That publishes what you approved, or, when Clay has refused the draft, gives it to Build with Clay's reason. With more than one open publish, the message has a command for each. An answer covers the one call it names: a later publish without an answer asks again, also when Clay held both on the same request.
 - You recorded `happened` and Clay shows nothing live: look again. The same command takes that answer back, once.
 - A version is live: `gw retry <client>/<play>` finds it and records it.
+
+### "Clay approval … is undecided, and approving it would still publish this draft"
+
+```text
+Publish: Not published: acme/p-01: wf_twin1 "Closed-won lookalikes" (same name and audience) is live now and wasn't when
+Gate B was approved, so both could reach the same people. gw published nothing now. Clay approval aar_123 is undecided,
+and approving it would still publish this draft. Deny aar_123 in Clay. Then the play goes back to Gate B: gw retry
+acme/p-02
+```
+
+Your workspace holds publishes for approval, and a request for this draft still waits there. The sentence can follow any reason the play stopped for. Whoever approves the request puts the draft live.
+
+Deny the request in Clay first, and only then run `gw retry <client>/<play>`. A `gw retry` before that publishes the play once nothing else stops it, because gw then approves the request itself. `gw show` says so beside the command.
 
 ### "A version of this workflow is live in Clay, although Clay had refused to publish it"
 
@@ -2248,6 +2269,8 @@ Only plays that end in a `[GREENWARE] result` node export a CSV (every play on a
 - **`Clay was still writing export ej_…`**: Clay takes a while for many runs. Run the command again later.
 - **`Clay's CSV has 5 rows for the 4 runs asked for`**, or it is **`missing the result column`**: the file isn't what Greenware asked for, so it can't tell which rows are tests. Read a run with `gw clay --client <client> workflows runs get <runId> --verbose`, and report it as a Greenware bug.
 - **`Clay listed a run … without its id, its status or when it started`**, or **`its test runs can't be told from live ones`**: fix what the message names, such as a damaged `published.json`, then export again.
+- **`Clay finished the export but wrote no file`**: run the command again.
+- **`None of the … runs reached …`**, or **`No completed runs have a table result to import`**: no run got as far as the step that holds the results. Look in Clay at where the runs stop.
 
 ### `gw export` says the file is partial
 
@@ -3223,13 +3246,17 @@ At Gate B, `gw approve` refuses while the record of the Gate A approval (`approv
 gw: Gate B: nothing was approved, because the record of its Gate A approval (approvals/A.json) is missing. Restore the file from git and approve again, or have the play planned and approved at Gate A again: gw reject acme/news-lookalikes-01 --gate B --to plan --comment "<what changed>"
 ```
 
+### "golive.md is gone: an earlier review of this play had it"
+
+`golive.md` lists what Publish changes when the play goes live, such as the run mode from `test` to `live`. Without it Publish changes nothing, so a play that should send may stay in test mode. If you didn't ask for a plan without it, don't approve: put the file back from git, or have the plan written again with `gw reject <client>/<play> --gate A --to plan --comment 'write golive.md again'` (`--gate B` when the play waits there).
+
 ### "Gate A changed since you reviewed it"
 
 ```txt
 gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 7c46…, and it is 9d12… now).
 ```
 
-`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. The message goes on with the review as it is now and the command that approves it. When it only says to review it again, run `gw show`, read the new review, and approve with the new hash.
+`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. `No preview of that hash is recorded, so the changed files can't be named` means that this factory never showed a review with the hash you gave: it was mistyped, or comes from another computer. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. The message goes on with the review as it is now and the command that approves it. When it only says to review it again, run `gw show`, read the new review, and approve with the new hash.
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
@@ -4552,6 +4579,8 @@ gw reopen acme/lookalikes-01 --gate B --comment 'The draft was edited in Clay af
 
 ### Publish says "still shows no published version"
 
+Also "Clay accepted the publish, but cannot read … to see whether it is published". A version may be live then. Look at the workflow in Clay: `gw show` names the snapshot Gate B approved. If that one is live, leave it, and `gw retry <client>/<play>` checks its settings and records it. Unpublish only another one.
+
 A workflow play's Publish never trusts Clay's answer to `workflows publish`: it reads the workflow before and after. If Clay accepted the publish but `workflows get` still shows no published snapshot, nothing is recorded and the play is `blocked`. `gw retry` reads the workflow first and publishes only if it isn't already live, so retrying after a crash or an odd answer never publishes a second version. When the read finds the approved snapshot already live (an earlier publish landed after all, or somebody published it in Clay), Publish compares its settings with the approved ones, records it, marks `published.json` with `recoveredAfterInterruption`, and says in `ops.md` that the version number is unknown.
 
 ### "Clay shows a version live that Gate B didn't approve"
@@ -4717,6 +4746,8 @@ An earlier conversion of this play made a function, and Build has made the teste
 - It should stay: end the play with the `gw stop` in the message.
 
 "An earlier conversion into a function … never got a clear answer from Clay" is the same case when Greenware can't find what it made. It lists the functions made since. If one came from this play, delete it and record `happened`, or keep it and end the play. If none did, record `did-not-happen`.
+
+"This play made function … before, and Clay didn't show whether it is still there" and "Function … is published, and Clay didn't show which version it runs" mean that Clay gave no clear answer. Nothing was sent or recorded: `gw retry <client>/<play>` looks again. If that keeps failing for a function made before, the message has the `gw stop` that ends the play.
 
 ### "source workflow … is live in Clay, and nobody approved that"
 
