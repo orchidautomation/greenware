@@ -148,7 +148,7 @@ export function elsewhere(id: string, nodes: Nodes, mine: readonly ListStep[], l
   const name = JSON.stringify(String(n.name ?? id));
   const pinned = mine.flatMap((x) => {
     const own = lookedUp(nodes.get(x.id) ?? {}, x.fields);
-    return own.length === 1 ? own : []; // hidden code with two of them: nobody can tell which one it looks up
+    return own.length === 1 || x.each ? own : []; // hidden code with two of them: nobody can tell which one it looks up
   });
   const checked = pinned.flatMap((p) => { const f = fieldOf(p); return f ? [origin(f, nodes, lists)] : []; });
   const looked = pinned.length ? `the list checked ${[...new Set(pinned.map((p) => fieldText(p, nodes)))].join(" and ")}` : "it can't see which address the list checked";

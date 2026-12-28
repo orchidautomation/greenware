@@ -31,9 +31,9 @@ Search this page for a few words of the message, or start from the exit code or 
 | Plan | [no trigger can hold test data](#plan-fails-no-trigger-can-hold-a-test-dataset), [the run mode never goes live](#plan-fails-golivemd-line--sets-the-run-mode-to), [a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of), [an audience needs a key](#plan-fails-an-audience-needs-a-key-or-a-justification), [a missing capability](#plan-fails-needs-capability--at-node), [an unknown path node](#plan-fails-with-names-pathnode--which-no-row-of-planmds-graph-table-names) |
 | Gate A | [decisions only you can make](#gate-a-has-decisions-only-you-can-make), [not a plain yes](#nothing-was-approved--isnt-a-plain-yes), [changed since you reviewed it](#gate-a-changed-since-you-reviewed-it), [needs gold data](#gate-a-needs-gold-data), [replan needed](#a-play-at-a-gate-says-replan-needed), [you already have a signal](#gate-a-is-refused-you-already-have-a-signal-in-clay-for) |
 | Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
-| Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1) |
-| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost limit](#gate-b-warns-over-a-cost-limit-a-person-set) |
-| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
+| Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1), [`build.json` is missing](#buildjson-is-missing-and-only-build-writes-it) |
+| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [the review changed](#gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown), [the audit changed or asks for changes](#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost limit](#gate-b-warns-over-a-cost-limit-a-person-set) |
+| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [a reviewed file changed after Gate B](#gate-bs-approval-no-longer-counts), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
 | Waiting or cut off | [waiting until a time](#a-play-says-waiting-until-and-a-time), [stopped waiting](#stopped-waiting), [cut off twice](#was-cut-off-2-times-without-finishing), [cut off more than 24 hours ago](#is-more-than-24-hours-ago-so-it-isnt-started-again-by-itself), [a Clay call without an answer](#may-or-may-not-have-reached-clay) |
 | Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
 | Files and notices | [damaged](#a-play-or-a-client-is-damaged), [the signing secret is missing](#the-factorys-signing-secret-greenwaresecret-is-missing), [git would commit client data](#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins), [a notice didn't arrive](#the-notice-about--did-not-reach-slack-or-the-desktop) |
@@ -424,7 +424,7 @@ The play's research was done on another machine. Its committed files count the o
 
 ### 'holds "[hidden-by-greenware: …]"' in a plan file
 
-A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
+A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing; for a segment (`segment.json`) or a search (`search.json`), the message has the command. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
 
 ### "compares … with a list under …" in `prereqs.json` or `segment.json`
 
@@ -617,6 +617,8 @@ Pausing or resuming a trigger is a person's decision, like publishing. Greenware
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
+
+`Couldn't read <client>'s saved company audiences, so workspace.json stays as it was` (or `people audiences`) means that Clay answered, but not for that list. The file on this machine isn't changed, so no filter in it is lost. Run `gw client refresh <client>` again.
 
 ### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
 
@@ -1404,7 +1406,7 @@ Every `source` and `suppression` audience in `## Audiences` carries a Key and a 
 ### The audience map stops or warns
 
 - `Audience map: Who is already a customer isn't known: …` (Gate A): nothing in Clay says it, the lists that should match nobody, or somebody answered "none of these". Run `gw client audience map <client>` and use the command it prints, naming the audience or field that says it. Only if there really are none, say so with the reason: `--set "customers=none: <why>"`. The line doesn't block approval; until it is answered, check the plan's suppression yourself.
-- `Audience map: Opt-outs aren't settled: nobody has said yet which of the client's … say that somebody must not be contacted …` (Gate A): nobody has answered the list at the top of `gw client audience map <client>`. Look through it once and accept it. "More than half" means that a list or field on it may not be an opt-out: mark its harmless values with `also <field> except <value>`. Until then Greenware leaves out what a field or a filter says is an opt-out, and the plan has to as well.
+- `Audience map: Opt-outs aren't settled: nobody has said yet which of the client's … say that somebody must not be contacted …` (Gate A): nobody has answered the `Never contact` question of `gw client audience map <client>`. Look through it once and accept it. "More than half" means that a list or field on it may not be an opt-out: mark its harmless values with `also <field> except <value>`. Until then Greenware leaves out what a field or a filter says is an opt-out, and the plan has to as well.
 - `Audience map: Opt-outs: Greenware can't tell whether these 2 mean that somebody must not be contacted, and leaves nobody out for them until a person answers …` (Gate A): the names of these lists or fields sound like opt-outs, and nothing in their filters or values says so. Each has its count, share and filter. Open the ones you don't know in Clay, then answer: `--set "never_contact=also <name>"` leaves out everybody on it, `without <name>` says it isn't one, and `without the rest` says so of all the small ones. A plain yes to the map leaves them open.
 - `Audience map: Opt-outs: over a tenth of them each, left out and not confirmed by a person yet: …` (Gate A): a list or field says these people opted out, and it holds over a tenth of the client. They are left out. Confirm it by name with `also <name>`, or let them back in with `without <name>`.
 - `Audience map: Opt-outs, since … settled them on …: …` (Gate A): what is new or changed since that answer, each with whether its people are left out now. Accept the map again to keep that, or change it: `--set "never_contact=also <name>"` or `without <name>`. Everything else stands as it was answered.
@@ -1481,13 +1483,43 @@ A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't a
 
 ### A play waits at Plan: "needs 1 suppression list"
 
-On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
+The planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
 
 ```bash
 gw client suppression acme customers --csv customers.csv
 ```
 
 The save prints which plays still need which lists, so with several plays waiting you can save them one after another. An older note told you to approve with `--ack-todo suppression.save`: that to-do is done once its lists are saved, so `gw approve` now refuses the flag as "isn't a pending to-do". Drop it.
+
+### "has no step for the saved opt-out list" or "can run without" a list step (Plan)
+
+The client saved an opt-out list, and the plan has a step that contacts somebody, hands a record over or writes outside Clay without checking that list first. The message names the list, the steps, and the node to add (`[GREENWARE] suppress: <name>`). `no rule acts on what … finds` means the list step is there and nothing stops the people on it: there is no rule, the rule's `inputs:` don't name `$.clear`, or everybody it lets through and everybody it doesn't go to the same step. Plan gets one retry with the message and normally puts it right.
+
+If it stops twice, retry with what to change: `gw retry <client>/<play>`. If the list shouldn't apply to this play, let Plan put the step in, then decide it yourself at Gate A: [When a saved list doesn't apply to a play](/guides/running-plays#when-a-saved-list-doesnt-apply-to-a-play).
+
+### "this plan has no step for the saved opt-out list" (Gate A)
+
+You saved an opt-out list after this play was planned, so its plan has no step for it. Have it planned with the list (the message has the `gw reject` command), or approve with `--without-list <name>` when the list doesn't apply to this play.
+
+`--without-list` is refused when the plan does have a step for the list, since the workflow would apply it anyway: send the plan back with `gw reject … --without-list <name>` instead. It is refused for a list nobody saved, and for a segment, search, function or routine.
+
+### "this plan checks nobody against the saved opt-out list" (Gate A)
+
+The plan says that none of its rows has anything the list could be looked up by, for example a list of emails and rows that are companies. If that is right and the list doesn't matter for this play, approve with `--without-list <name>`. If it isn't, `gw reject` with a comment that says where the email or domain comes from.
+
+### "the list has changed since" or "The client's saved opt-out lists changed" (Gate A, Gate B, Publish)
+
+What you decide at a gate is about the saved lists as they are at that moment. Somebody saved a new list, or other entries under the same name, after you read the review or after an earlier `--without-list`. Read the review again (`gw show <client>/<play>`) and approve with what it asks for, or reject so that the plan applies the list.
+
+`Publish came back and published nothing` with a list's name means the same between your approval and Publish. The play waits at Gate B, and nothing went live.
+
+### "saved opt-out list … can't be used"
+
+gw saves a list as three files in `clients/<client>/suppression/`: `<name>.csv`, `<name>.py` and `<name>.json`. One is gone or can't be read, or they don't hold the same entries, so nobody can tell who is on the list. Until it is put right, Plan, Build and Verify don't start for that client's workflows and functions, no gate takes an approval, and nothing is published. Run the command in the message, which saves the list again. When it says `--csv <file>`, use your own copy of the list. Then `gw retry <client>/<play>`.
+
+### "gw can't open the folder of … saved opt-out lists"
+
+The folder `clients/<client>/suppression/` exists and your user can't read it, so gw can't tell which lists there are. The message has the `chmod` command that gives you access. If another user owns the folder, that user or an administrator has to run it.
 
 ### `budget_exhausted` (exit 79)
 
@@ -1698,6 +1730,62 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
 
+### Gate B: nothing was approved, because it changed since the review last shown
+
+Something else the review covers changed after somebody last opened it: a file, the client's standards or a decision. The refusal names each file, prints the review as it is now and gives the command that approves that one:
+
+```txt
+Gate B: nothing was approved, because it changed since the review last shown:
+- verification.md changed
+The review now:
+…
+If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 57d674e0…
+```
+
+Read it, and run that command if you want it live.
+
+### Gate B: nothing was approved, because the audit changed, or asks for changes nobody ruled on
+
+When Audit passes, Greenware records `audit.json`, `audit.md` and `build.json` in the play's signed state. Gate B is approved only on those files as they were then, with the rest of the review (`verification.json`, `verification.md` and `snapshot.json`) there to read, and only when a person has ruled on everything `audit.json` asks for:
+
+```txt
+Gate B: nothing was approved, because audit.json changed after Audit passed, so nobody checked what it says now. To have the draft verified and audited again: gw reject acme/lookalikes-01 --gate B --to verify --comment "verify and audit this draft again: the audit on file no longer counts"
+```
+
+- **`… changed after Audit passed`** names each file. Find out what wrote to it. You can put the file back exactly as it was (from git, if your factory is in git) and approve again.
+- **`… is missing`** or **`… can't be read`**: the file is gone, or something else stands in its place, such as a folder, a named pipe or text that isn't valid. Verify and Audit write their own files again. Only Build writes `build.json` and `snapshot.json`, so for those the command goes back to Build, which writes them again for the draft as it is:
+
+  ```txt
+  Gate B: nothing was approved, because build.json is missing. To have Build write build.json again, and the draft verified and audited again: gw reject acme/lookalikes-01 --gate B --to build --comment "write build.json again for the draft as it is, change nothing in the draft, and run the tests again"
+  ```
+
+- **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
+
+Run the command as it is printed. Verify and Audit run again on the same draft (after Build, when the command says `--to build`), the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
+
+`audit.json changed after Audit ran, so a ruling now could be on something Audit never said` is `gw accept` refusing for the same reason. Nothing was recorded. `gw retry <client>/<play>` runs Audit again, and `gw show` names that command instead of `gw accept`.
+
+### "build.json is missing, and only Build writes it"
+
+Verify and Audit work from `build.json`, and neither writes it. When it is gone, or can't be read, the play stops as `blocked` before Verify or Audit starts, or at the end of an Audit it went missing under:
+
+```txt
+Audit: build.json is missing, and only Build writes it. To have Build write it again, and Verify and Audit run after it: gw retry acme/lookalikes-01 --from build
+```
+
+Run that command. A plain `gw retry` stops at the same place, and `gw accept` is refused with the same line. You can also put the file back exactly as it was and run `gw retry <client>/<play>`.
+
+### "… changed while Audit ran, so this audit may not be about what it says now"
+
+Audit reads `build.json`, `verification.json` and `verification.md`, and writes none of them. Greenware compares them from before and after the run. If one changed, that audit doesn't count, and Audit runs once more by itself. When the one that changed is `verification.json`, Verify runs again first (its tests are paid for again), because Gate B is approved only on a report Verify's own checks passed: the play says `Back to Verify: verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it`. If the new report is changed too, the play stops as `blocked` before anything more is paid for, and `gw retry <client>/<play>` runs Verify and Audit again.
+
+When an audit doesn't count twice in a row the play stops (`manual`): look for what still writes to the play's folder, such as an agent left open in another pane, and then `gw retry <client>/<play>`.
+
+### "… wasn't an ordinary file, so … couldn't write it"
+
+A folder, a named pipe or a link to one stood where Build, Verify or Audit writes its result, or where Greenware writes `snapshot.json` after Build. Greenware renamed it, `audit.json` to `audit.json.aside-<time>` for example, and the stage went on. Nothing was deleted: look at it, and remove it when you don't need it.
+
 ### Gate B: nothing was approved, because you haven't been shown this review yet
 
 Nobody has opened the review since the play reached Gate B, and publishing is never approved unseen. Nothing need be wrong. The refusal prints the whole review: read it, and approve with the command under it, which names that review with `--expect`. In a script, run `gw show <client>/<play>` before `gw approve`. When something changed in Clay since the play got there, the message lists it first, under "Since the play reached Gate B". When no client standards apply and you didn't pass `--ack-no-standards`, the same message asks for that too, and its command has the flag.
@@ -1822,6 +1910,28 @@ Publish came back and published nothing, because your approval doesn't cover thi
 ```
 
 Your Gate B approval records the steps you were shown as staying off. Publish found another one off, or one of those would run after all, so the play is back at Gate B with the same draft. Nothing was built or tested again. An approval made before Greenware showed these steps comes back once for the same reason.
+
+The client's [audience map](/guides/running-plays) can be the reason too:
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says now of whom this play leaves out. Gate B lists it.
+```
+
+The map was read or answered again after you approved, and it now says something else of this play, such as more people who opted out and aren't left out. The lines that start with `Audience map:` at Gate B say what it is now. Approve if that is right, or use the `gw reject` command a line gives to plan it again. The message itself names nobody, because git takes a play's status. The line can read the same as before: another list or field with as many people on it is another answer.
+
+Two more reasons are about the map itself:
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: the client's audience map is gone, so nothing shows whom this play fails to leave out.
+```
+
+The client had a map when you approved, and `audience-map.json` is no longer there. Gate B says so now, on an `Audience map:` line and beside the prompt. Restore the file from git, or run `gw client audience map <client>` and answer it again, then look at Gate B once more. Approving without a map publishes the play with nobody having checked whom it leaves out.
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it, so look at Gate B once more.
+```
+
+You approved before Greenware kept that with your yes. It happens once for such a play, also when the client has no map: read Gate B and approve again.
 
 The message quotes what you typed with that approval (`what you said with it: "…"`), because the approval has ended and you type it again. When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
 
@@ -2230,6 +2340,10 @@ The stage finished while your words were still in its Claude's box. The agent en
 ### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
 
 You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, and its title says what may be in it: `yours, unsent paste · …`, `yours, unsent draft · …`, `yours, maybe unsent text · …` or `yours, open question · …`. Copy your text, then close the pane. Don't send it there: that Claude could still change the play's files.
+
+### "Herdr didn't say whether the Claude in the pane left open still works"
+
+As the entry below, but Herdr gave no answer when Greenware looked, so it doesn't know whether that Claude stopped. Click into the pane whose title starts with `yours`. When the text above its box still moves, it works: follow the steps below. When nothing moves for a few seconds, copy what you had typed and close the pane.
 
 ### "The Claude in the pane left open is still working, and can change this play's files"
 
@@ -3466,10 +3580,25 @@ The plan says that a rep gets this step's work, and only Greenware's own step ma
 | `takes who gets it in …, and the plan says in …` | Greenware knows this tool's field, and the plan names another |
 | `always sends to …, whatever the row` | A message to the prospect takes their own address from the row |
 | `the plan's "Who gets it" column doesn't say who gets it` | Build added a step that sends. Take it out, or reopen Gate A so the plan names it |
-| `the plan says nobody gets anything from it` | The step sends or writes outside Clay after all. Same as above |
 | `To change the plan, a person runs: gw reopen …` | The end of any message whose cause may be the plan. When Build stops, `gw show` offers the same command, with `gw retry` for when the plan is right |
 | `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
 | `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
+
+### Build is `flawed`: "the plan says nobody gets anything from it"
+
+```txt
+"Check the account": the plan says nobody gets anything from it, and it is an agent (c_123) that can use the MCP server "company-mail", and Greenware can't tell what that does. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call fixed at GET, only read. If the step needs it, only a new plan can settle that: in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`
+```
+
+The plan says that a step only reads, and Build gave it something that can send, or that Greenware can't read: an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call that isn't fixed at GET, or a function or subworkflow Clay doesn't show. Gate A told you that nothing leaves Clay there, and your saved opt-out lists may not be checked before it.
+
+You don't have to do anything. Build tries again without it. If the step still holds it, the play goes back to Plan by itself, once, and Gate A shows you the new plan with the reason:
+
+```txt
+! The approved plan said that nobody gets anything from "Check the account", and what Build made of it can reach somebody. Plan wrote it again; your earlier answers are kept.
+```
+
+If you know that a function or an agent only reads, say so with [`gw client read-only`](/reference/cli#gw-client-read-only), and Build accepts it. If the new plan ends the same way, the play stops at Build, and `gw show` gives the command that reopens Gate A. `Clay gave no answer about it just now, so Greenware can't check that yet` means that a read failed. Nothing is wrong with the plan, and Build's next try reads it again.
 
 ### "the draft still hands work to a rep who left after it was built"
 
@@ -3596,7 +3725,7 @@ A step only people an opt-out list stops get to isn't asked for, since ordinary 
 
 ### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
 
-No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain` on every row means that the list step takes its address from a field the rows don't have: reject with the step that has it. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
+No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain or work email` on every row means that the list step takes its address from a field the rows don't have, or, for a list of companies, that the rows have only personal addresses: reject with the step that has a company domain or a work email. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
 
 ### "which doesn't give that, so it clears nobody" (Build), "an opt-out list step, reads … no earlier node gives that" (Plan)
 
@@ -4025,6 +4154,16 @@ An approved file, such as `verification.md` or `audit.md`, changed after you app
 ### "Publish: Gate B was rejected; review and approve it"
 
 No Gate B approval stands for this play, for example because you stopped it before `gw` had applied the approval. Nothing was published, and `gw retry` stops at the same place. Run the `gw reopen <client>/<play> --gate B` that `gw show` suggests: Build, Verify and Audit lead back to Gate B.
+
+### "Gate B's approval no longer counts"
+
+A file the approval covers was changed, or is gone, after you approved and before the play was published. Nothing was published, and `gw retry` stops at the same place. The message names the file and the command that gets the play on:
+
+```txt
+Gate B's approval no longer counts: audit.json changed after Audit passed, so nobody checked what it says now. To have the draft built, verified and audited again, and then approve that: gw reopen acme/lookalikes-01 --gate B --comment "the reviewed files changed after the approval: change nothing in the draft, and run the tests again"
+```
+
+Build changes nothing, Verify and Audit run again (the tests are paid for again), and you approve the new review. You can also put the file back exactly as it was and `gw retry <client>/<play>`: the approval counts again.
 
 ### "--from … would undo an approved gate"
 

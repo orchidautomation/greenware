@@ -244,6 +244,8 @@ export const PlayState = z.object({
     aside: z.string().min(1).optional(),
   }).optional(),
   verifiedReportHash: z.string().optional(),
+  /** Each file Gate B rests on Audit for (audit.json, audit.md, build.json), hashed as it was when Audit's result passed its checks (audited.ts). */
+  auditedHashes: z.record(z.string(), z.string()).optional(),
   /** The draft the last Build recorded in snapshot.json, so a snapshot of another workflow or version is told apart (src/core/snapshot.ts). */
   builtDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string() }).optional(),
   /** The version Publish put live, and the draft it was made of: what Build recorded of that draft says nothing about any other version (ORCHID-762). */
@@ -261,6 +263,8 @@ export const PlayState = z.object({
     triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
     workflowSettings: z.record(z.string(), z.unknown()).optional(),
   }).optional(),
+  /** Saved opt-out lists a person decided at Gate A don't apply to this play (`--without-list`), by name. No stage's agent sets it. */
+  withoutLists: z.record(z.string(), z.object({ by: z.string(), at: z.string(), /** The list they decided about, by its fingerprint: another one under the name is asked about again. */ list: z.string().optional() })).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B for the snapshot they were made on). */
   accepted: rulings({}).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix`: "sent to Build" until a later passing run confirms them. */
@@ -1177,6 +1181,10 @@ export const Approval = z.object({
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
+  /** Gate A: the saved opt-out lists the person said, with this decision, don't apply to the play (--without-list). */
+  withoutLists: z.array(z.string()).optional(),
+  /** The client's saved opt-out lists as they were when this was decided, by fingerprint. What was said about them covers no other. */
+  savedLists: z.record(z.string(), z.string()).optional(),
   /** The most items one input fans out to, in approvals signed before ORCHID-740. Never written or used now; kept so those approvals still load and verify. */
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */

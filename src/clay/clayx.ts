@@ -16,7 +16,7 @@ import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_
 import { otherClientsPinning, sharedWorkspaceMessage, withoutOtherClients } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
-import { currentApproval, isGateApproved } from "../core/gates.ts";
+import { approvedAsBuilt, currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
@@ -134,7 +134,7 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
-  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  /** With engineGoLive: the edit puts a tested value back, for `gw reopen` while Publish is stopped (ORCHID-770) or for Publish itself. It may, too, when a saved opt-out list the draft holds changed since Gate B (ORCHID-803). */
   restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
@@ -3077,7 +3077,7 @@ function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], h
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
   if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
-  if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
+  if (!(o.restoresTested ? approvedAsBuilt(o.factory, o.play) : isGateApproved(o.factory, o.play, "B"))) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";
   const input = (i: number) => args[i] === "--input" && typeof args[i + 1] === "string";
