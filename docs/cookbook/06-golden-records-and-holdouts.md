@@ -128,13 +128,16 @@ Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/clo
 ```text
 acme/lookalikes-01 is at Gate B: Nothing was confirmed on real records: 0 of 4 checks, though 3
 real records were tested.
+  · Tested on 3 real records. How many the source holds isn't known: not every trigger runs on a saved
+    audience.
   · Of the 4 checks: 1 on real records but resting on something simulated Clay assumed, 2 by reading the
     workflow, 1 not confirmed.
   · Verify says of A2: insufficient matching gold/closed_won.csv rows for the temporal backtest.
   · Publishing turns on its trigger (audience_scheduled) and changes node "Play settings"
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin27
-  · holdout A2 had no gold data at Gate A
+  · Publish then applies 1 go-live edit from golive.md
+  · holdout A2 had no gold data at Gate A: not checked, because you went ahead without past results (A2)
   · --accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards
     (no client standards apply) required
 ```

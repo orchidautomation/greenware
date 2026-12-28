@@ -28,7 +28,7 @@ When you start Greenware work in a session, run `gw version --check --json` once
 4. Golden records: real companies every play must handle right. `gw client standard <id> customer.definition --rule '…' --golden 'companies:<record id>=excluded as customer'`.
 5. Decisions, one line each: `gw client decide <id> outreach.sequencer instantly`, plus `slack.connection` and `workflow.read_back`. And the field map, so plays use the client's own fields: `gw client status <id>` lists the common concepts still unmapped; ask the user which field holds each, then `gw client decide <id> fields.<concept> '<field name>'` (or `none`). Fields are read-only unless the user says plays may write one (`--writable`); never add that flag, or accept research's `fields.proposed.yaml`, without their say. When plays will hand work to sales reps, `gw client reps <id>` keeps the one list of them (the greenware-client skill has the steps).
 6. Optional holdouts for backtests: save the cut as a `[GREENWARE]` audience, then `gw client gold <id> <name> --audience <id>`. On a Clay plan without Audiences (`gw client status` says so), use a CRM CSV: `gw client gold <id> <name> --csv <file>`; suppression lists are saved by the user in their own terminal with `gw client suppression <id> <name> --csv <file>`.
-Repeat `gw client status <id>` until it says **ready for plays**. Edit `clients/<id>/CLAUDE.md` only for the company, its motion, its systems and existing work, with what the user told you or confirmed, or what gw found in its research or in Clay. A rule, a decision, a field, the customer profile or a rep has its own command: use that, never an edit to this file. gw alone writes `workspace.json` and `resources.json`.
+Repeat `gw client status <id>` until it says **ready for plays**. Edit `clients/<id>/CLAUDE.md` only for the company, its motion, its systems and existing work, with what the user told you or confirmed, or what gw found in its research or in Clay. A rule, a decision, a field, the customer profile or a rep has its own command: use that, never an edit to this file. Keep the **(confirm)** mark on anything the user hasn't confirmed. gw alone writes `workspace.json` and `resources.json`.
 
 ## 2. After a client call: the raw ask
 A call usually leaves asks and decisions. Each ask is one play, with the client's own words on stdin in a quoted heredoc, because on the command line the shell turns `$50M` into `0M`:
@@ -82,8 +82,8 @@ Client files are written for agents, so read them and summarize in plain words: 
 
 | They ask about | Read |
 |---|---|
-| Who the client is, its ICP, personas, systems, sequencer | `clients/<id>/CLAUDE.md` |
-| Always-on rules: who counts as a customer, who's never contacted, ICP bounds, budget, naming, outreach hand-off | `clients/<id>/standards.md`, or `gw client standards <id>` (each rule's "Rule:" line is the plain version) |
+| Who the client is, its motion, systems and existing work | `clients/<id>/CLAUDE.md` |
+| Always-on rules: who counts as a customer, who's never contacted, the customer profile, personas, budget, naming, outreach hand-off | `clients/<id>/standards.md`, or `gw client standards <id>` (each rule's "Rule:" line is the plain version) |
 | Decisions in force (sequencer, read-backs, alert channel) | `gw client decisions <id>` |
 | Which of the client's fields holds their ICP score, tier, owner or another concept, and whether plays may write it | `clients/<id>/fields.yaml`, or `gw client status <id>` |
 | What earlier plays settled for this client | `gw client precedent <id>` |
