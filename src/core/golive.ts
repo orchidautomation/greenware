@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { readable, readFile } from "./fsutil.ts";
 import { actionReach, isUseAi } from "../clay/action-reach.ts";
 import type { ClayCallResult } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
@@ -600,7 +601,7 @@ export function resolve(draft: DraftView, edits: GoLiveEdit[], triggerNames: Rea
 /** build.json's plan trigger name → draft trigger id, as Build declares it. Build-time check only: Gate B and Publish resolve through {@link signedTriggerNames}. */
 export function buildTriggerNames(dir: string): Map<string, string> {
   try {
-    const raw = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { triggers?: unknown };
+    const raw = JSON.parse(readFile(join(dir, "build.json"))) as { triggers?: unknown };
     return new Map((Array.isArray(raw.triggers) ? raw.triggers : []).flatMap((t) => {
       const { name, id } = (t ?? {}) as { name?: unknown; id?: unknown };
       return typeof name === "string" && typeof id === "string" ? [[name, id] as const] : [];
@@ -789,9 +790,7 @@ function statesBoolean(line: string, edit: GoLiveEdit, value: string): boolean {
 export function goLiveClaims(dir: string, edits: GoLiveEdit[]): string[] {
   const out: string[] = [];
   for (const file of ["verification.md", "audit.md"]) {
-    const p = join(dir, file);
-    if (!existsSync(p)) continue;
-    readFileSync(p, "utf8").split("\n").forEach((line, i) => {
+    readable(join(dir, file))?.split("\n").forEach((line, i) => {
       const low = line.toLowerCase();
       for (const e of edits) {
         const value = (typeof e.to === "string" ? e.to : JSON.stringify(e.to)).toLowerCase();

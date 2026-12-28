@@ -4,6 +4,7 @@ import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
+import { auditProblem } from "./audited.ts";
 import { neverTurnsOn } from "./gate-steps.ts";
 import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
 import { inspectRun } from "./lease.ts";
@@ -168,6 +169,8 @@ export interface InFlightReplan {
   /** The checks it fails, as the refusal words them. */
   checks: string[];
   command: string;
+  /** Set when the draft stands and only has to be verified and audited again (audited.ts). */
+  reaudit?: true;
   /** Set when no replan is needed, only what the person still owes. */
   todo?: true;
   /** Set when the play couldn't be checked because a file of its own or its client's can't be read. */
@@ -211,6 +214,8 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (gate) {
     return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
   }
+  const audit = play.stage === "gate_b" && play.status === "gate" ? auditProblem(f, play) : null;
+  if (audit) return [{ ref, where, summary: `needs ${audit.to === "build" ? "Build, " : ""}Verify and Audit again`, checks: [audit.why], command: audit.command, reaudit: true }];
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {
     return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];

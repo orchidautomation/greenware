@@ -69,13 +69,37 @@ export const neverInGit = (path: string): boolean => /(^|\/)ledger\.jsonl$/.test
 const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. ${neverInGit(path) ? "A" : "Restoring the file from git also deletes everything in that folder, so a"} person has to look in it first.`);
 const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. ${neverInGit(path) ? "A person has to put that file back." : "Restore the file from git."}`);
 
-/** A file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file it was. */
+/**
+ * An ordinary file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file
+ * it was. So is a pipe or a device, which opened as usual would keep gw waiting for whoever writes to it.
+ */
 export function readFile(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    return readFileSync(path, "utf8");
-  } catch (e) {
-    throw (e as NodeJS.ErrnoException).code === "EISDIR" ? folderInstead(path) : e;
+    const is = fstatSync(fd);
+    if (is.isDirectory()) throw folderInstead(path);
+    if (!is.isFile()) throw new FactoryError(`${path} isn't an ordinary file, so it can't be read.`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
   }
+}
+
+/** For a view: the file's text, or null when it is gone or can't be read. */
+export function readable(path: string): string | null {
+  try {
+    return readFile(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Moves whatever isn't an ordinary file out of the way of one that is about to be written there. Nothing is deleted; the new name, or null. */
+export function moveAside(path: string): string | null {
+  if (!lstatSync(path, { throwIfNoEntry: false }) || leadsTo(path)?.isFile()) return null;
+  const to = `${path}.aside-${Date.now()}`;
+  renameSync(path, to);
+  return to;
 }
 
 /** What a path leads to; undefined for a link whose file is gone, or that leads back to itself. */

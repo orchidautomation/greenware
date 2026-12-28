@@ -19,7 +19,7 @@ import { ensureMaestro } from "../src/herdr/maestro.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { runClaude } from "../src/runner/headless.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { builtPlay, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -135,7 +135,7 @@ describe("what a notice says", () => {
     const held = createPlay(t.f, "acme", "lookalikes of Globex", { id: "held", namesClients: [{ id: "globex", name: "Globex" }] });
     expect(await said(held)).toBe("acme/held needs you | Its idea may be for another client: say which one it is for. Run: gw show acme/held");
     expect(await said(put("blocked", "build", "blocked"))).toBe("acme/blocked stopped | Build stopped and can't go on by itself. Run: gw show acme/blocked");
-    expect(await said(put("ruling", "audit", "manual"))).toBe("acme/ruling stopped | Audit stopped: it needs your ruling. Run: gw show acme/ruling");
+    expect(await said(builtPlay(t.f, put("ruling", "audit", "manual")))).toBe("acme/ruling stopped | Audit stopped: it needs your ruling. Run: gw show acme/ruling");
     expect(await said(put("died", "build", "running"))).toBe("acme/died stopped | Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/died");
     const broken = put("broken", "clarify", "waiting_human");
     writeFileSync(join(playDir(t.f, broken), "questions.json"), "{");

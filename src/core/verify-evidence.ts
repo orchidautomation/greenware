@@ -5,7 +5,7 @@ import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { readFile, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { type LedgerCall, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
@@ -139,7 +139,7 @@ export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<st
 export const nodeTestError = (id: string, why: string) => `verification.json: ${id} can't pass: ${why}. ${FIX_STEP}`;
 
 export function reportHash(f: Factory, ref: PlayRef): string {
-  return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
+  return sha256(["verification.json", "snapshot.json"].map((file) => readFile(join(playDir(f, ref), file))));
 }
 
 function readClay(f: Factory, play: PlayState, args: string[], what = "verification evidence") {

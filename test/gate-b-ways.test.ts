@@ -21,7 +21,7 @@ import { setStandard } from "../src/core/standards.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, tempFactory } from "./helpers.ts";
+import { auditedPlay, decideShown, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -228,6 +228,7 @@ test("a play that keeps its results in its own result step says how to fetch the
   nodes(["[GREENWARE] result t_abc123"]);
   expect(exportCommands(f, loadPlay(f, REF))).toEqual(["gw export acme/p-01 --table t_abc123"]);
   nodes(["[GREENWARE] result"]);
+  savePlay(f, auditedPlay(f, loadPlay(f, REF)));
   const atGate = await paste(f, "gw show acme/p-01");
   expect(atGate.out.replace(/\s+/g, " ")).toContain("Once it is live and has run, this fetches its results as a CSV: gw export acme/p-01");
   const published = await paste(f, printed(atGate.out)[0]!);
