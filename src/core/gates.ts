@@ -1908,7 +1908,7 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   // One recorded by an older gw can carry words it never covered.
   const rest = linesOf(auto.comment).filter((l) => !hasPlanLimit(l));
   if (rest.length) return decline(`it also says "${rest.join("; ")}", which only you can decide`);
-  const issue = replanIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected, auto.comment);
+  const issue = replanIssue(playDir(f, ref), gateArtifacts("workflow", "A", !!play.workbook), auto.expected, auto.comment);
   if (issue) return decline(issue);
   try {
     decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}`, byRuling: true });

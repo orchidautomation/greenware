@@ -53,12 +53,15 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   if (id) for (const args of [[...p.positional, id], [id, ...p.positional]]) refuseSplitSecret(args, [p.positional.join(" "), id], { notASecret, goOn });
 
   const piped = stdinIsPiped();
+  // With a workbook the idea may be left out, and agents, cron and CI often run gw with an empty pipe on stdin. Only a
+  // file says it holds words without waiting for it; for a pipe the output says that nothing was read.
+  const unread = workbookId ? stdinHoldsText() : piped;
   if (!first) throw new UsageError(`Name the client, then the idea.\nnext: gw idea ${onlyClient(f) ?? "<client>"} ${piped ? "-" : ASK}`);
   if (!named && lostClients(f).includes(first.toLowerCase())) loadClient(f, first.toLowerCase()); // says which file is missing
   if (!named) throw wrongClient(f, p.positional, piped && p.positional.length === 1);
   const typed = p.text();
   // Only a `-` reads stdin. In a loop over a file, an empty idea must not take the lines of the clients after it.
-  if (piped && p.positional.length === 1) throw new UsageError(`Something is piped in, but gw reads the idea from there only when a - stands where the idea goes.\nnext: gw idea ${named} -`);
+  if (unread && p.positional.length === 1) throw new UsageError(`Something is piped in, but gw reads the idea from there only when a - stands where the idea goes.\nnext: gw idea ${named}${workbookId ? " --workbook <wb_id>" : ""} -`);
   if (!typed && !workbookId) throw new UsageError(`What should the play do for ${named}? Put the idea in quotes, or run gw idea ${named} - and paste it.\nnext: gw idea ${named} ${ASK}`);
   const fromStdin = typed === "-";
   const given = fromStdin ? await readStdin(named) : typed;
@@ -119,7 +122,7 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
   const notOnboarded = readinessWarning(f, client);
-  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...(workbook ? workbookLines(workbook) : []), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...(workbook ? workbookLines(workbook) : []), ...(workbook && !typed && piped ? [dim("  Nothing was read from stdin. To say what should change, put a - after the workbook's id")] : []), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
   const extra = { idea, ...(workbook ? { workbook: { id: workbook.workbook.id, name: workbook.workbook.name, tables: workbook.tables.length, columns: columnCount(workbook), skipped: workbook.skipped, redacted: workbook.redacted } } : {}), ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
@@ -278,6 +281,16 @@ function stdinIsPiped(): boolean {
   try {
     const s = fstatSync(0);
     return s.isFIFO() || s.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A redirected file with something in it. */
+function stdinHoldsText(): boolean {
+  try {
+    const s = fstatSync(0);
+    return s.isFile() && s.size > 0;
   } catch {
     return false;
   }

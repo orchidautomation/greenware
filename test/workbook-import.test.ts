@@ -8,7 +8,7 @@ import type { Io } from "../src/cli/drive.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, loadFactory } from "../src/core/factory.ts";
-import { GATE_ARTIFACTS, gateAArtifactProblem, gateArtifacts, gateFingerprint } from "../src/core/gates.ts";
+import { decideGate, GATE_ARTIFACTS, gateAArtifactProblem, gateArtifacts, gateFingerprint, isGateApproved } from "../src/core/gates.ts";
 import { listPlays, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -17,7 +17,8 @@ import { validateStage } from "../src/core/validate.ts";
 import { WORKBOOK_FILE, withoutSecrets } from "../src/core/workbook.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { fakeClayBin, rewriteOutputs, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -108,6 +109,24 @@ test("a workbook found in the client's own workspace settles whose play it is, w
   expect(loadPlay(t.f, ref).status).toBe("ready");
 });
 
+test("with no words, an empty pipe on stdin (an agent, cron, CI) starts the play, and a file with words in it isn't dropped", () => {
+  t = tempFactory();
+  const words = join(t.f.root, "words.txt");
+  writeFileSync(words, "same job, but daily");
+  const gw = (id: string, stdin: Uint8Array | ReturnType<typeof Bun.file>, ...more: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "idea", "acme", "--workbook", "wb_demo1", "--id", id, "--no-run", ...more], {
+      env: { ...process.env, GW_HOME: t.f.root, GW_SCENARIO: "workbook-import", GW_NO_UPDATE_CHECK: "1" }, stdin,
+    });
+    return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+  };
+  const piped = gw("piped", new Uint8Array());
+  expect(piped).toMatchObject({ code: 0, out: expect.stringContaining("Rebuild the Clay workbook") });
+  expect(gw("file", Bun.file(words))).toMatchObject({ code: 2, out: expect.stringContaining("only when a - stands") });
+  expect(listPlays(t.f).map((p) => p.id)).toEqual(["piped"]);
+  expect(gw("dash", Bun.file(words), "-").code).toBe(0);
+  expect(loadPlay(t.f, { client: "acme", id: "dash" }).idea).toBe("same job, but daily");
+});
+
 test("live: every page of tables is read, with reads of metadata only", async () => {
   live();
   await idea("acme", "--workbook", "wb_1", "--id", "wb");
@@ -153,11 +172,16 @@ test("withoutSecrets takes out what a person typed and keeps what the rebuild ne
   const same = [
     { actionKey: "find-people", authAccountId: "aa_123", maxTokens: "500", inputsBinding: [{ name: "apiKey", formulaText: "{{f_key}}" }] },
     { formulaText: 'IF({{f_1}} == "token ring", "yes", "no")', url: "https://api.example.com/v1/people?domain={{f_1}}&limit=5" },
+    { formulaText: '"https://api.example.com/?api_key=" + {{f_key}} + "&q=" + {{f_1}}', body: '{"Authorization": "Bearer " + {{f_key}}, "note": "hi"}', prompt: "Write the email signature: friendly, two lines. Token budget: small." },
+    { headers: [{ name: "Authorization", formulaMap: { value: '"Bearer {{f_key}}"' } }], token_count: 500 },
   ];
   for (const v of same) expect(clean(v)).toEqual({ v, n: 0 });
   const gone: [unknown, string?][] = [
     [{ clientSecret: "hush-1" }], [{ headers: { Authorization: "hush-1" } }], [[{ name: "X-API-Key", value: "hush-1" }]], [{ formulaText: '"hush-1"' }, "API key"],
     [{ body: '{"access_token": "hush-1"}' }], [{ body: '"{\\"access_token\\": \\"hush-1\\"}"' }], [{ url: "https://x.example/a?api_key=hush-1&b=2" }], [{ url: "https://hooks.example.com/services/hush-1" }],
+    [{ formulaText: '"https://x.example/?api_key=" + "hush-1"' }], [{ formulaText: '{"Authorization": "Bearer " + "hush-1"}' }], [{ formulaText: '"Bearer " + "hush-1"' }],
+    [{ formulaText: '{"password": CONCAT("hu", "hush-1")}' }], [{ formulaText: '{"token": {{f_1}} + "hush-1"}' }], [{ formulaText: '"{\\"token\\": \\"" + "hush-1" + "\\"}"' }],
+    [{ formulaText: '{"password": "a\\"hush-1"}' }], [{ name: "token", formulaMap: { value: '"hush-1"' } }], [{ name: "Authorization", formulaMap: { value: '"hush-1"' } }],
     [{ tokens: [{ token: { nested: "hush-1" } }] }],
   ];
   for (const [v, name] of gone) {
@@ -165,6 +189,9 @@ test("withoutSecrets takes out what a person typed and keeps what the rebuild ne
     expect([JSON.stringify(v), JSON.stringify(r.v).includes("hush-1"), r.n > 0]).toEqual([JSON.stringify(v), false, true]);
   }
   expect(clean({ dataType: "text", formulaText: "{{f_1}}" }, "API key")).toEqual({ v: { dataType: "text", formulaText: "{{f_1}}" }, n: 0 });
+  expect(clean({ password: 12345 }).v).toEqual({ password: "[removed: a value named as a secret]" });
+  // What a column is called doesn't take its logic away.
+  for (const name of ["Email signature", "Token usage", "Has API key"]) expect(clean({ formulaText: "{{f_1}} > 3" }, name)).toEqual({ v: { formulaText: "{{f_1}} > 3" }, n: 0 });
 });
 
 async function planned(columns: unknown) {
@@ -244,6 +271,28 @@ test("stages are told about the workbook, and that its text is data; other plays
   expect(plan).toContain('`t_look1` "Lookalikes": 5 columns');
   expect(plan).toContain('"outcome":"dropped"');
   expect(renderStagePrompt(t.f, { ...play, workbook: undefined }, "plan", [])).not.toContain(WORKBOOK_FILE);
+});
+
+test("a Plan limit approved unseen applies to a workbook play, and not when the conversion changed too", async () => {
+  for (const changes of [false, true]) {
+    expect((await planned(good)).attempts.at(-1)?.errors).toEqual([]);
+    decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "Plan limit: cap 25 -> 10", approveReplan: true });
+    const planner: Runner = {
+      name: "scripted",
+      async runStage(ctx) {
+        rewriteOutputs(ctx.dir, ["plan.md", "workflow.mmd", "prereqs.json"]);
+        const plan = join(ctx.dir, "plan.md");
+        writeFileSync(plan, readFileSync(plan, "utf8").replace(/\bcap 25\b/, "cap 10"));
+        if (changes) writeFileSync(join(ctx.dir, "conversion.json"), JSON.stringify({ columns: good.map((c) => (c.column === "f_note1" ? { ...c, reason: "Another reason" } : c)) }));
+        return { ok: true };
+      },
+    };
+    const play = await advance(t.f, ref, { runner: planner, maxSteps: 1 });
+    if (changes) expect(play.statusMessage).toContain("Outside the ruling's scope: conversion.json");
+    else expect(play.statusMessage ?? "").not.toContain("did not apply");
+    expect(isGateApproved(t.f, ref, "A")).toBe(!changes);
+    t.cleanup();
+  }
 });
 
 test("only a play that rebuilds a workbook is bound to its files, so other plays keep the rulings they recorded", () => {

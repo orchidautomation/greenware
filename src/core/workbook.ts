@@ -44,23 +44,43 @@ export const columnCount = (w: WorkbookSnapshot): number => w.tables.reduce((n, 
 
 // ---- Secrets in a column's settings ------------------------------------------------------------------------------
 
-const SECRET_NAME = /\b(?:pass ?word|passwd|pwd|pass ?phrase|secret|token|credentials?|cookie|api ?key|x api key|authorization|private ?key|access ?key|bearer|signature)\b/;
+const SECRET_NAME = /\b(?:pass ?word|passwd|pwd|pass ?phrase|secret|token|credentials?|cookie|api ?key|authorization|private ?key|access ?key|bearer)\b/;
+/** How much of a thing there is, not the thing: `token_count`, "Token usage". */
+const AMOUNT = /\b(?:count|max|min|limit|usage|budget)\b/;
 /** `clientSecret`, `X-API-Key` and `access_token` say what they hold; `maxTokens` and `authAccountId` don't. */
-const namesSecret = (name: string): boolean => SECRET_NAME.test(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").replace(/[-_.\s]+/g, " ").toLowerCase());
+function namesSecret(name: string): boolean {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").replace(/[-_.\s]+/g, " ").toLowerCase();
+  return SECRET_NAME.test(words) && !AMOUNT.test(words);
+}
 /** The fields of a setting that hold its value, beside a `name` or `key` that says what it is. */
 const VALUE_FIELDS = new Set(["value", "formulaText", "formula", "defaultValue", "text", "content"]);
 const NAME_FIELDS = ["name", "key", "header", "headerName", "inputName", "label"];
-/** Nothing but references to other columns: `{{f_abc}}`. */
-const ONLY_REFERENCES = /^\s*(?:\{\{[^{}]+\}\}\s*)+$/;
-const QUOTED_PAIR = /(["']?)([A-Za-z][\w .-]{0,60})\1(\s*[:=]\s*)(["'`])((?:\\.|(?!\4)[^\\])+)\4/g;
-/** The same inside a quoted string: `\"X-Api-Key\": \"…\"`. */
-const ESCAPED_PAIR = /(\\+["'])([A-Za-z][\w .-]{0,60})\1(\s*[:=]\s*)(\\+["'])((?:(?!\4)[\s\S])+)\4/g;
-const QUERY_VALUE = /([?&])([\w.-]+)=([^&#\s"'`{}]+)/g;
+
+// A formula's text can hold a quoted string, one escaped inside another (`\"`), and strings joined with +.
+const QUOTE = "\\\\*[\"'`]";
+/** References to other columns and nothing typed in: `{{f_1}}`, `"Bearer {{f_1}}"`, `"Bearer " + {{f_1}}`. */
+const REFERENCES = `(?:${QUOTE})?(?:(?:bearer|basic|token)\\s+)?(?:${QUOTE}\\s*\\+\\s*)?(?:\\{\\{[^{}]+\\}\\}\\s*)+(?:${QUOTE})?\\s*`;
+const ONLY_REFERENCES = new RegExp(`^\\s*${REFERENCES}$`, "i");
+/** The same as one value among others: what comes next ends it, or joins on text that starts something new. */
+const REFERENCED_VALUE = new RegExp(`^${REFERENCES}(?:$|[,)}\\];&\\n]|\\+\\s*${QUOTE}(?:$|[&"'\`}\\\\,]))`, "i");
+/** One whole quoted value, with nothing joined onto it. */
+const WHOLE_VALUE = /^(\\*["'`])((?:(?!\1)(?:\\.|[^\\]))+)\1\s*(?=$|[,)}\];\n])/;
+/** `"X-Api-Key": `, `password = `, `&api_key=`: a name, and where its value starts. */
+const NAMED_VALUE = /(\\*["'`]?)([A-Za-z][\w .-]{0,60})\1\s*[:=]+\s*/g;
+const QUERY_VALUE = /([?&])([\w.-]+)=([^&#\s"'`{}\\]+)/g;
+const queryKey = (name: string) => namesSecret(name) || /^(?:key|sig|signature|code|apikey)$/i.test(name);
+/** `"Bearer " + "…"`: the token is joined on, so nothing beside it says where it ends. */
+const JOINED_BEARER = new RegExp(`\\b(?:bearer|basic)\\s*${QUOTE}\\s*\\+\\s*${QUOTE}`, "i");
 /** An address that takes data from anyone who has it. */
 const WEBHOOK_URL = /https?:\/\/[^\s"'`<>/]+(?:\/[^\s"'`<>]*)?/gi;
 
-const gone = (what: string) => `[removed: ${what}]`;
+const REMOVED = "[removed: ";
+const gone = (what: string) => `${REMOVED}${what}]`;
 
+/** Something was cut out, and more typed-in text follows it: `[removed: a password] "…"`. */
+const PARTLY_REMOVED = /^\[removed: [^\]]*\]\s*[,+]?\s*\\*["'`](?!$|[,)}\];\s])/;
+
+/** Text without its secrets. Where a secret can't be cut out exactly, all of the text goes: never a part of the key. */
 function cleanText(raw: string, found: Set<string>): string {
   let text = findSecrets(raw).length ? plain(raw) : raw; // what findSecrets counts its places in
   const drop = (what: string) => {
@@ -69,11 +89,26 @@ function cleanText(raw: string, found: Set<string>): string {
   };
   for (const x of findSecrets(text).sort((a, b) => b.start - a.start)) text = text.slice(0, x.start) + drop(x.kind) + text.slice(x.end);
   text = text.replace(WEBHOOK_URL, (url) => (/\/\/hooks?\.|webhook/i.test(url) ? drop("a webhook address") : url));
-  text = text.replace(QUERY_VALUE, (all, mark: string, name: string, value: string) => (!value.startsWith("[removed") && (namesSecret(name) || /^(?:key|sig|code|apikey)$/i.test(name)) ? `${mark}${name}=${drop("a key in a link")}` : all));
-  for (const pair of [ESCAPED_PAIR, QUOTED_PAIR]) text = text.replace(pair, (all, q: string, name: string, sep: string, mark: string, value: string) =>
-    namesSecret(name) && !ONLY_REFERENCES.test(value) && !value.startsWith("[removed") ? `${q}${name}${q}${sep}${mark}${drop("a value named as a secret")}${mark}` : all);
-  // More secrets than one pass names: none of the text is worth the risk.
-  return findSecrets(text).some((x) => x.certain) ? drop("text that holds secrets") : text;
+  text = text.replace(QUERY_VALUE, (all, mark: string, name: string, value: string) => (queryKey(name) && !value.startsWith("[removed") ? `${mark}${name}=${drop("a key in a link")}` : all));
+
+  const cuts: [number, number][] = [];
+  for (const m of text.matchAll(NAMED_VALUE)) {
+    const inLink = /[?&]/.test(text[m.index - 1] ?? "");
+    if (!(inLink ? queryKey(m[2]!) : namesSecret(m[2]!))) continue;
+    const at = m.index + m[0].length;
+    const rest = text.slice(at);
+    if (PARTLY_REMOVED.test(rest)) return drop("text that holds secrets");
+    // Unquoted words after a name are prose, which findSecrets has read; a quote, a call or a reference starts a value.
+    if (!/^(?:\\*["'`]|\{\{|[\w.]*\()/.test(rest) || REFERENCED_VALUE.test(rest)) continue;
+    const whole = WHOLE_VALUE.exec(rest);
+    if (!whole) {
+      if (/^\\*["'`]\s*(?:$|[,)}\];])/.test(rest)) continue; // an empty value, or the end of the text around it
+      return drop("text that holds secrets");
+    }
+    if (!whole[2]!.includes(REMOVED)) cuts.push([at + whole[1]!.length, at + whole[1]!.length + whole[2]!.length]);
+  }
+  for (const [from, to] of cuts.reverse()) text = text.slice(0, from) + drop("a value named as a secret") + text.slice(to);
+  return JOINED_BEARER.test(text) || findSecrets(text).some((x) => x.certain) ? drop("text that holds secrets") : text;
 }
 
 /**
@@ -82,20 +117,23 @@ function cleanText(raw: string, found: Set<string>): string {
  * `name` is what the value belongs to (a column's name). Doubtful text is taken out too: the plan asks about it.
  */
 export function withoutSecrets(value: unknown, found: Set<string>, name = ""): unknown {
-  const walk = (v: unknown, secret: boolean, owner = false): unknown => {
-    if (typeof v === "string") {
-      if (!secret || !v.trim() || ONLY_REFERENCES.test(v)) return cleanText(v, found);
+  const walk = (v: unknown, secret: boolean): unknown => {
+    if (secret && (typeof v === "number" || (typeof v === "string" && v.trim() && !ONLY_REFERENCES.test(v)))) {
       found.add("a value named as a secret");
       return gone("a value named as a secret");
     }
+    if (typeof v === "string") return cleanText(v, found);
     if (Array.isArray(v)) return v.map((x) => walk(x, secret));
     if (!v || typeof v !== "object") return v;
     const o = v as Record<string, unknown>;
-    const named = owner || NAME_FIELDS.some((k) => typeof o[k] === "string" && namesSecret(o[k] as string));
+    const named = NAME_FIELDS.some((k) => typeof o[k] === "string" && namesSecret(o[k] as string));
     // A setting's own fields (`name`, `type`) stay readable, so the plan can say what was taken out.
-    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, walk(x, secret ? !NAME_FIELDS.includes(k) : namesSecret(k) || (named && VALUE_FIELDS.has(k)))]));
+    const holds = (k: string, x: unknown) => !NAME_FIELDS.includes(k) && (secret || (named && (VALUE_FIELDS.has(k) || (typeof x === "object" && x !== null))));
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, walk(x, holds(k, x) || namesSecret(k))]));
   };
-  return walk(value, false, namesSecret(name));
+  if (!namesSecret(name) || !value || typeof value !== "object" || Array.isArray(value)) return walk(value, false);
+  // A column named as a secret holds one when its value is typed in. A formula over other columns is logic to rebuild.
+  return Object.fromEntries(Object.entries(value).map(([k, x]) => [k, walk(x, namesSecret(k) || (VALUE_FIELDS.has(k) && typeof x === "string" && !x.includes("{{")))]));
 }
 
 // ---- The plan's account of every column --------------------------------------------------------------------------
