@@ -25,7 +25,7 @@ import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, p
 import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { readSavedRecords, type SavedRecords, savedRecordsPath, saveOnRecord, withSaved } from "./twin-saved-records.ts";
-import { outputProblem, schemaOf } from "./twin-simulate.ts";
+import { outputProblem, schemaOf, schemaProblem } from "./twin-simulate.ts";
 import { COMPANY_OWNERS, DEFAULT_WORKSPACE, ownRead, REALISTIC, SOURCE_FILTER, startingState, statePath, wantedWorkspace, worldOf } from "./twin-world/index.ts";
 
 /**
@@ -1882,6 +1882,8 @@ export class ClayTwin {
           const r = Edge.safeParse(e);
           if (!r.success) return fail(2, "validation_error", "incomingEdges entries use { sourceNode } (sourceNodeId exists only on the read side)");
         }
+        const refused = schemaProblem(spec);
+        if (refused) return bad(refused);
         const { outgoingEdges: _out, ...fields } = spec;
         const node = { ...fields, id: this.id(s, "nd") } as NodeT;
         syncClaygent(node, fields, s.claygents);
@@ -1904,7 +1906,8 @@ export class ClayTwin {
         if (!n) return fail(6, "not_found", `No node ${pos[1]}`);
         // outgoingEdges is read-only: Clay derives it from the other nodes' incoming edges.
         const { outgoingEdges: _out, ...spec } = (input ?? {}) as Record<string, unknown>;
-        const refused = isAccountAgent(n) ? accountAgentProblem(spec) : null;
+        // Live Clay was seen to refuse these schemas on `nodes create` only. That `nodes update` does the same is assumed.
+        const refused = schemaProblem(spec) ?? (isAccountAgent(n) ? accountAgentProblem(spec) : null);
         if (refused) return bad(refused);
         // Like the real CLI: top-level fields replace; incomingEdges is a FULL replacement, not a merge.
         Object.assign(n, spec, { id: n.id });

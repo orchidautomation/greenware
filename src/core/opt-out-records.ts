@@ -6,6 +6,7 @@ import { clayText } from "./client-text.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { fieldMapIn, isMapped } from "./fields.ts";
 import { type GoLiveEdit, goLiveTriggers, nodeFacts, nodeReach, withValueAt } from "./golive.ts";
+import { inputs } from "./pins.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import type { OptOutUse, PlayState, SnapshotRecord } from "./schemas.ts";
@@ -45,7 +46,6 @@ const filtered = (filter: unknown): string[] => [...objects(filter)].flatMap((x)
 
 // ---------- What a draft reads ----------
 
-const properties = (n: Raw): Raw => (isRecord(n.inputSchema) && isRecord(n.inputSchema.properties) ? n.inputSchema.properties : {});
 const toolsOf = (n: Raw): Raw[] => list(n.tools).filter(isRecord);
 const inputsOf = (t: Raw): Raw => (isRecord(t.inputMappingConfig) ? t.inputMappingConfig : {});
 /** Every saved audience a value names, whole or inside a query: for a filter, a rule or a lookup, where the text is what Clay goes by. */
@@ -87,7 +87,7 @@ function draftReads(nodes: readonly Raw[], triggers: readonly Raw[]): Reads {
   };
   for (const n of nodes) {
     if (n.nodeType === "trigger") continue;
-    const props = properties(n);
+    const props = inputs(n);
     const pinned = new Set(Object.entries(props).flatMap(([name, v]) => (isRecord(v) && v.sourceNodeId ? [name] : [])));
     /** A path that starts at one of the step's own inputs: a pinned one is read where it is pinned to. */
     const own = ([first, ...more]: string[]) => (first === undefined ? [] : !pinned.has(first) ? [first, ...more] : holdsRecord((props[first] as Raw).sourceNodeId) ? more : []);

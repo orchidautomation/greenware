@@ -203,7 +203,7 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
   const trigger = ok("build", "workflows", "graph", "get", wf).summary.triggers[0] as { id: string; nodeId: string };
   const node = (name: string, from: string, spec: object) => ok("build", "workflows", "nodes", "create", wf, "--input", JSON.stringify({ name, nodeType: "code", ...spec, incomingEdges: [{ sourceNode: from }] })).nodeId as string;
   const first = node("Enrich", trigger.nodeId, enrich);
-  const ids = { Enrich: first, Score: node("Score", first, { inputSchema: { type: "object", properties: { v: { type: "string", sourceNodeId: first, sourcePath: "$.v" } } }, code: 'def handler(context):\n    return {"score": 1}\n', outputSchema: { score: "number" } }) };
+  const ids = { Enrich: first, Score: node("Score", first, { inputSchema: { type: "object", properties: { v: { type: "string", sourceNodeId: first, sourcePath: "$.v" } } }, code: 'def handler(context):\n    return {"score": 1}\n', outputSchema: { score: { type: "number", description: "score" } } }) };
   const snapshotId = ok("build", "workflows", "snapshots", "list", wf).data[0].id as string;
   const dir = playDir(f, ref);
   writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(f.root, {
@@ -238,8 +238,8 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
 }
 let lastGateB: () => { opening: string[]; review: { text: string; tone?: string }[]; short: string[] };
 /** Gives back an input it never declares: `v` is empty, which real Clay refuses, unless a test types one in. */
-const BLIND = { code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" } };
-const SOUND = { code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" } };
+const BLIND = { code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: { type: "string", description: "v" } } };
+const SOUND = { code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: { type: "string", description: "v" } } };
 
 test("no assertion passes on a step real Clay would fail, or on one after it, however many rows completed it (ORCHID-782)", async () => {
   expect(await stepPass("Enrich", SOUND)).toBe("");
@@ -272,14 +272,14 @@ test("a node test that starts from a run real Clay would not have finished prove
 }, 60_000);
 
 test("a node test that failed last is no proof, whatever an earlier one said (ORCHID-782)", async () => {
-  const divides = { code: 'def handler(context):\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: "string" } };
+  const divides = { code: 'def handler(context):\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: { type: "string", description: "v" } } };
   const [good, crash] = [["--inputs", '{"n":1}'], ["--inputs", '{"n":0}']];
   expect(await stepPass("Enrich", divides, "node test", (test) => { test(...good!); test(...crash!); })).toMatch(/A1 can't pass: its latest node test on this draft failed \(gw clay workflows runs get wfr_\w+ --nodes says why\)/);
   expect(await stepPass("Enrich", divides, "node test", (test) => { test(...crash!); test(...good!); })).toBe("");
 }, 60_000);
 
 /** Stops on a failed lookup, crashes on a zero or on a lookup without an owner, and otherwise works. */
-const GUARDED = { code: 'def handler(context):\n    if context.get_input("found") is not None:\n        return {"v": context.get_input("found")["owner"]}\n    if context.get_input("said"):\n        raise ValueError("the call was refused: " + "".join(context.get_input("said")))\n    if context.get_input("failed"):\n        raise ValueError("the account lookup failed, so nothing goes on")\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: "string" } };
+const GUARDED = { code: 'def handler(context):\n    if context.get_input("found") is not None:\n        return {"v": context.get_input("found")["owner"]}\n    if context.get_input("said"):\n        raise ValueError("the call was refused: " + "".join(context.get_input("said")))\n    if context.get_input("failed"):\n        raise ValueError("the account lookup failed, so nothing goes on")\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: { type: "string", description: "v" } } };
 const PLAN = "# Plan\n\n17. Code: `Score`. Never stops the run.\n18. Code: `Enrich`. Reads the lookup.\n   A failed lookup stops the run here, with the reason.\n19. Tool: `Send it`. An error here is held.\n";
 const ASKS = "A failed lookup stops the run here";
 const SAYS = "the account lookup failed";

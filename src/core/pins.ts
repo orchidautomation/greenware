@@ -36,11 +36,14 @@ export function pins(node: Raw): Pin[] {
   walk(node, "");
   return out;
 }
-/** The named inputs of a step: `inputSchema.properties`, or `inputSchema` itself. */
-export function inputs(node: Raw): Raw {
-  const schema = isRecord(node.inputSchema) ? node.inputSchema : {};
-  return isRecord(schema.properties) ? schema.properties : schema;
+/** The fields of a step's schema, in either form Clay takes: JSON Schema's `properties`, or flat fields, which are the schema itself. */
+export function fieldsOf(schema: unknown): Raw {
+  if (!isRecord(schema)) return {};
+  if (isRecord(schema.properties)) return schema.properties;
+  return schema.type === "object" ? {} : schema;
 }
+/** The named inputs of a step. */
+export const inputs = (node: Raw): Raw => fieldsOf(node.inputSchema);
 /** The inputs a list step looks people up by, as they are pinned. */
 export const lookedUp = (n: Raw, fields: readonly string[]): Pin[] => Object.entries(inputs(n)).flatMap(([name, v]) => (fields.includes(name) ? (pinOf(name, v) ?? []) : []));
 

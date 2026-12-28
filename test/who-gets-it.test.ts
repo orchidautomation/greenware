@@ -256,7 +256,7 @@ test("a row that another rule of the live-run check took, or could take, isn't c
     const { lines } = await toGateB({ swaps: [
       ["plan/plan.md", "| Live handoff? | conditional | Handoff", "| Small one | code | End | — |\n| Live handoff? | conditional | Small one, Handoff"],
       [S, 'properties: { run_mode: pin(settings, "$.run_mode")', `properties: { d: pin(${pinned}), run_mode: pin(settings, "$.run_mode")`], [S, `rules: [${LIVE}]`, `rules: [${rules}]`],
-      [S, "const handoff = node(", `const smallone = code("smallone", "Small one", {}, 'def handler(context):\\n    return {"status": "small"}\\n', { status: "string" }, [{ sourceNode: live, ruleId: "small" }]);\nconst handoff = node(`],
+      [S, "const handoff = node(", `const smallone = code("smallone", "Small one", {}, 'def handler(context):\\n    return {"status": "small"}\\n', { status: { type: "string", description: "status" } }, [{ sourceNode: live, ruleId: "small" }]);\nconst handoff = node(`],
     ] });
     t.cleanup(); rmSync(fixture, { recursive: true });
     return lines.find((l) => l.includes("3 real rows"));

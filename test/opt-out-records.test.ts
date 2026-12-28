@@ -55,10 +55,10 @@ function build() {
   const node = (spec: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify(spec)).nodeId as string;
   const start = trigger.workflowNodeId as string;
   const lookup = node({ nodeType: "tool", name: "Records with this email", inputSchema: inputs({ email: pin(start, "$.fields.email") }), tools: lookupTool(), incomingEdges: [{ sourceNode: start }] });
-  const check = node({ nodeType: "code", name: "Opted out on any record?", code: RECORDS_CHECK, inputSchema: inputs({ email: pin(start, "$.fields.email"), lookup: pin(lookup, "$", "object") }), outputSchema: { clear: "boolean", reason: "string", email: "string", records: "number" }, incomingEdges: [{ sourceNode: lookup }] });
+  const check = node({ nodeType: "code", name: "Opted out on any record?", code: RECORDS_CHECK, inputSchema: inputs({ email: pin(start, "$.fields.email"), lookup: pin(lookup, "$", "object") }), outputSchema: { clear: { type: "boolean", description: "clear" }, reason: { type: "string", description: "reason" }, email: { type: "string", description: "email" }, records: { type: "number", description: "records" } }, incomingEdges: [{ sourceNode: lookup }] });
   const gate = node({ nodeType: "conditional", name: "Clear?", conditionalMode: "rules", inputSchema: inputs({ clear: pin(check, "$.clear", "boolean") }), rulesConditionalConfig: { rules: [clearRule] }, incomingEdges: [{ sourceNode: check }] });
-  const draft = node({ nodeType: "agent", name: "Write the email", agentName: "Writer", agentPrompt: "Write to {{first_name}} at {{email}}", inputSchema: inputs({ first_name: pin(start, "$.fields.first_name"), email: pin(check, "$.email") }), outputSchema: { body: "string" }, incomingEdges: [{ sourceNode: gate, ruleId: "clear" }] });
-  const skip = node({ nodeType: "code", name: "Skip", code: 'def handler(context):\n    return {"skipped": context.get_input("reason")}\n', inputSchema: inputs({ reason: pin(check, "$.reason") }), outputSchema: { skipped: "string" }, incomingEdges: [{ sourceNode: gate, isDefaultRoute: true }] });
+  const draft = node({ nodeType: "agent", name: "Write the email", agentName: "Writer", agentPrompt: "Write to {{first_name}} at {{email}}", inputSchema: inputs({ first_name: pin(start, "$.fields.first_name"), email: pin(check, "$.email") }), outputSchema: { body: { type: "string", description: "body" } }, incomingEdges: [{ sourceNode: gate, ruleId: "clear" }] });
+  const skip = node({ nodeType: "code", name: "Skip", code: 'def handler(context):\n    return {"skipped": context.get_input("reason")}\n', inputSchema: inputs({ reason: pin(check, "$.reason") }), outputSchema: { skipped: { type: "string", description: "skipped" } }, incomingEdges: [{ sourceNode: gate, isDefaultRoute: true }] });
   expect(clay("workflows", "graph", "validate", wf).valid).toBe(true);
   return { wf, start, lookup, check, gate, draft, skip };
 }
@@ -211,6 +211,7 @@ test("Gate B names the opt-out field that goes live, and says that a second reco
     (n: Json) => { n.code = '# person["audf_opt_out"]\ndef handler(context):\n    """person["audf_opt_out"]"""\n    out = {}\n    out["audf_opt_out"] = "#"  # person.get("audf_opt_out")\n    return out\n'; },
     (n: Json) => { n.outputSchema = { audf_opt_out: "boolean", why: "{{audf_opt_out}}" }; },
     (n: Json) => { n.inputSchema.properties.audf_opt_out = pin(g.start, "$.fields.first_name"); n.code = 'def handler(context):\n    return {"x": context.get_input("audf_opt_out")}\n'; },
+    (n: Json) => { n.inputSchema = { ...n.inputSchema.properties, audf_opt_out: pin(g.start, "$.fields.first_name") }; n.code = 'def handler(context):\n    return {"x": context.get_input("audf_opt_out")}\n'; }, // the same as flat fields
     (n: Json) => { n.inputSchema.properties.x = pin(g.draft, "$.audf_opt_out"); }, // an agent's own output of that name
     (n: Json) => { n.nodeType = "tool"; n.tools = [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record", inputMappingConfig: { "mappedFields|audf_opt_out": lit(true) } }]; },
   ]) expect(reads(change)).toEqual(cannot);

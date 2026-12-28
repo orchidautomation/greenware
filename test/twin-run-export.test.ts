@@ -30,7 +30,7 @@ function twoRuns() {
   const wf = clay("workflows", "create", "--name", "Draft").id as string;
   const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties: { n: { type: "number" } } } })).workflowNodeId as string;
   const code = 'def handler(context):\n    n = context.get_input("n")\n    return {"text": "a, \\"b\\"", "deep": {"n": 10 / n}}\n';
-  const node = clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Say it", code, inputSchema: { type: "object", properties: { n: { type: "number", sourceNodeId: start, sourcePath: "$.n" } } }, outputSchema: { text: "string", deep: { type: "object" } }, incomingEdges: [{ sourceNode: start }] })).nodeId as string;
+  const node = clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Say it", code, inputSchema: { type: "object", properties: { n: { type: "number", sourceNodeId: start, sourcePath: "$.n" } } }, outputSchema: { type: "object", properties: { text: { type: "string" }, deep: { type: "object" } }, required: ["text", "deep"] }, incomingEdges: [{ sourceNode: start }] })).nodeId as string;
   const rows = clay("workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"n":5}},{"inputs":{"n":0}}]').data as { id: string }[];
   const [good, bad] = clay("workflows", "test-data", "run", wf, "--rows", rows.map((r) => r.id).join(",")).data.map((r: Json) => r.run.id) as [string, string];
   return { wf, node, good, bad };

@@ -27,6 +27,32 @@ export function schemaOf(schema: unknown): Fields {
   return { properties, required: json ? (Array.isArray(schema.required) ? schema.required.map(String) : []) : Object.keys(properties) };
 }
 
+/** The types live Clay takes for a flat field; a list or an object needs JSON Schema. */
+const FLAT_TYPES = ["string", "number", "boolean", "email", "url", "select"];
+
+/**
+ * Why live Clay refuses the schemas a step is written with, in its words, or null. Seen on Clay CLI 1.39.0 with
+ * `workflows nodes create`: JSON Schema is taken, and a flat field is an object, which in an outputSchema has one of
+ * these types and a description. What it says of a flat input that is an object without a description wasn't seen, so
+ * that is let through.
+ */
+export function schemaProblem(spec: Record<string, unknown>): string | null {
+  const why = (["inputSchema", "outputSchema"] as const).flatMap((key) => {
+    const schema = spec[key];
+    if (!isObject(schema) || schema.type === "object" || isObject(schema.properties)) return [];
+    return Object.entries(schema).flatMap(([name, field]) => {
+      const at = `${key}.${name}`;
+      if (!isObject(field)) return [`[${at}] Invalid input: expected object, received ${typeName(field).replace("nothing", "undefined")}`];
+      if (key === "inputSchema") return [];
+      return [
+        ...(FLAT_TYPES.includes(field.type as string) ? [] : [`[${at}.type] Invalid option: expected one of ${FLAT_TYPES.map((x) => `"${x}"`).join("|")}`]),
+        ...(typeof field.description === "string" ? [] : [`[${at}.description] Invalid input: expected string, received ${typeName(field.description).replace("nothing", "undefined")}`]),
+      ];
+    });
+  });
+  return why.length ? `Validation failed: ${why.join("; ")}` : null;
+}
+
 const typeName = (v: unknown) => (v === null ? "null" : v === undefined ? "nothing" : Array.isArray(v) ? "array" : typeof v);
 /** Flat output types that hold text (mechanics reference, 2.2). */
 const TEXT_TYPES = new Set(["string", "text", "email", "url", "select", "date", "longtext"]);

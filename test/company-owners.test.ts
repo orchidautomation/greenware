@@ -276,7 +276,7 @@ test("a draft for people whose code or lookup takes one company is refused, and 
   const lookup = (more: object) => ({ id: "read", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "lookup-in-audiences", inputMappingConfig: { entityType: { type: "static", value: "ACCOUNT" }, "fields|fieldsToFilterBy": { type: "static", value: ["domain"] }, "fields|domain": { type: "reference", expression: "{{domain}}" } } }], inputSchema: { type: "object", properties: { domain: pin("trigger", "$.fields.company_domain") } }, ...more });
   const each = lookup({ listMode: true, listEntriesRef: { sourceNodeId: "trigger", path: "$.accounts" } });
   const errors = (read: object, code: string) => repsGraphErrors(t.f, REF, { nodes: [read,
-    { id: "owner", name: "Owner", nodeType: "code", code: `def handler(context):\n${code}\n`, outputSchema: { owner_ids: "array" }, inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array"), read: pin("read", "$.results", "array") } } },
+    { id: "owner", name: "Owner", nodeType: "code", code: `def handler(context):\n${code}\n`, outputSchema: { type: "object", properties: { owner_ids: { type: "array" } }, required: ["owner_ids"] }, inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array"), read: pin("read", "$.results", "array") } } },
     { id: "who", name: "[GREENWARE] who gets this", nodeType: "code", code: who, inputSchema: { type: "object", properties: { owner_id: pin("owner", "$.owner_ids", "array") } } }] }, new Date().toISOString()).errors;
   const good = '    read = context.get_input("read") or []\n    return {"owner_ids": [x["owner"] for x in read]}';
   const first = '    return {"owner_ids": [context.get_input("read")[0]["owner"]]}';
@@ -301,8 +301,8 @@ test("a draft for people has one rep step, and it gets the owners of all of a pe
   const owners = (outputSchema: object) => ({ id: "owners", name: "Owners", nodeType: "code", code: "x", outputSchema, inputSchema: { type: "object", properties: { read: pin("read", "$.results", "array") } } });
   const errors = (...nodes: object[]) => repsGraphErrors(t.f, REF, { nodes, summary: { edges: nodes.flatMap((n) => ((n as { incomingEdges?: { sourceNode: string }[] }).incomingEdges ?? []).map((e) => ({ sourceNode: e.sourceNode, targetNode: (n as { id: string }).id }))) } }, new Date().toISOString()).errors;
   const WHO = "[GREENWARE] who gets this";
-  const right = [owners({ owner_ids: "array" }), read, who("who", WHO, pin("owners", "$.owner_ids", "array"))];
-  const random = [owners({ owner_id: "string" }), read, who("who", WHO, pin("owners", "$.owner_id"))];
+  const right = [owners({ type: "object", properties: { owner_ids: { type: "array" } }, required: ["owner_ids"] }), read, who("who", WHO, pin("owners", "$.owner_ids", "array"))];
+  const random = [owners({ owner_id: { type: "string", description: "owner id" } }), read, who("who", WHO, pin("owners", "$.owner_id"))];
   // A play over companies: each has one owner.
   expect([errors(...right), errors(...random)]).toEqual([[], []]);
   await from({ audiences: [all] }, [all.name]);
@@ -317,7 +317,7 @@ test("a draft for people has one rep step, and it gets the owners of all of a pe
   // The trigger's companies are only Clay's own record IDs: refused straight into the step, and through code that can't look one up.
   const ids = (path: string) => [expect.stringContaining(`"${WHO}" gets its owner_id from ${path} of the trigger, and no step on the way looks a company up. \`accounts\` holds Clay's own record IDs of the person's companies, and no owner. Look each company up in Audiences by that ID`)];
   for (const path of ["$.accounts", "$.accounts[*].id"]) expect(errors(who("who", WHO, pin("trigger", path, "array")))).toEqual(ids(path));
-  const unread = { ...owners({ owner_ids: "array" }), inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array") } } };
+  const unread = { ...owners({ type: "object", properties: { owner_ids: { type: "array" } }, required: ["owner_ids"] }), inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array") } } };
   expect(errors(unread, who("who", WHO, list))).toEqual(ids("$.accounts"));
 });
 

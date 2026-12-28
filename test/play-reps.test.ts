@@ -954,7 +954,7 @@ test("what the person or the engine wrote names whom it likes: the play gets to 
   // A to-do answered with a rep's address, the person's own rows with one, and an approver who is one.
   const todo = { key: "slack.reviewer", what: "Who reviews the held rows", neededBy: "launch", required: false, setting: { name: "reviewer", where: "Slack", kind: "email" } };
   const owing = handoffPlay({
-    extra: [{ name: "[GREENWARE] settings", gets: "—", type: "code", spec: 'code: readFileSync("settings.py", "utf8"), inputSchema: { type: "object", properties: {} }, outputSchema: { reviewer: "string", reviewer_missing: "string" }' }],
+    extra: [{ name: "[GREENWARE] settings", gets: "—", type: "code", spec: 'code: readFileSync("settings.py", "utf8"), inputSchema: { type: "object", properties: {} }, outputSchema: { reviewer: { type: "string", description: "reviewer" }, reviewer_missing: { type: "string", description: "reviewer missing" } }' }],
     swaps: [["plan/prereqs.json", '"external": []', `"external": [${JSON.stringify(todo)}]`]],
   });
   roots.push(owing);

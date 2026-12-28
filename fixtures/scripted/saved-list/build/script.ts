@@ -33,12 +33,12 @@ if (!again) {
   const name = "do-not-contact";
   if (readFileSync("plan.md", "utf8").includes(`| [GREENWARE] suppress: ${name} |`)) {
     const list = node("suppress-list", { nodeType: "code", name: `[GREENWARE] suppress: ${name}`, code: readFileSync(`.greenware/context/client/suppression/${name}.py`, "utf8"), inputSchema: domain,
-      outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" }, incomingEdges: [{ sourceNode: trigger }] });
+      outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" }, key: { type: "string", description: "key" } }, incomingEdges: [{ sourceNode: trigger }] });
     const rule = node("cleared", { nodeType: "conditional", name: "Cleared by the opt-out list?", conditionalMode: "rules", inputSchema: { clear: { type: "boolean", sourceNodeId: list, sourcePath: "$.clear" } }, incomingEdges: [{ sourceNode: list }],
       rulesConditionalConfig: { rules: [{ id: "clear", name: "Not on the list", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["clear"], operator: "True" }] } }] } });
     node("stopped", { nodeType: "code", name: "[GREENWARE] stopped by the opt-out list", incomingEdges: [{ sourceNode: rule, isDefaultRoute: true }],
       code: 'def handler(context):\n    return {"clear": False, "suppressed": context.get_input("suppressed") is True, "reason": context.get_input("reason") or "no answer"}\n',
-      inputSchema: { suppressed: { type: "boolean", sourceNodeId: list, sourcePath: "$.suppressed" }, reason: { type: "string", sourceNodeId: list, sourcePath: "$.reason" } }, outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string" } });
+      inputSchema: { suppressed: { type: "boolean", sourceNodeId: list, sourcePath: "$.suppressed" }, reason: { type: "string", sourceNodeId: list, sourcePath: "$.reason" } }, outputSchema: { clear: { type: "boolean", description: "clear" }, suppressed: { type: "boolean", description: "suppressed" }, reason: { type: "string", description: "reason" } } });
     gw("workflows", "nodes", "update", wf, settings.id, "--input", file("after-the-list", { incomingEdges: [{ sourceNode: rule, ruleId: "clear" }] }));
     gw("workflows", "nodes", "get", wf, settings.id);
   }

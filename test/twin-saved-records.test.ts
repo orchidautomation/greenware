@@ -103,7 +103,7 @@ test("a Repeat of a function that saves: each save inside is judged over every i
   const types = { id: "number", first: "string", second: "string", ok: "string" };
   const pass = Object.fromEntries(Object.keys(types).map((k) => [k, ref(`{{${k}}}`)]));
   // Without an "ok", real Clay fails this step for its empty required output, and simulated Clay lets it pass.
-  const check = (start: string) => ({ nodeType: "code", name: "Check", code: 'def handler(context):\n    return {"v": context.get_input("ok")}\n', inputSchema: { type: "object", properties: { ok: { type: "string", sourceNodeId: start, sourcePath: "$.ok" } } }, outputSchema: { v: "string" } });
+  const check = (start: string) => ({ nodeType: "code", name: "Check", code: 'def handler(context):\n    return {"v": context.get_input("ok")}\n', inputSchema: { type: "object", properties: { ok: { type: "string", sourceNodeId: start, sourcePath: "$.ok" } } }, outputSchema: { v: { type: "string", description: "v" } } });
   const steps = [check, { name: "Save first", ...save(ref("{{first}}"), "job_title") }, { name: "Save second", ...save(ref("{{second}}"), "country") }];
   const person = (first: string, second: string, more: object = {}) => ({ id: 101, first, second, ok: "yes", ...more });
   const cases: [string, object[], string[]][] = [
