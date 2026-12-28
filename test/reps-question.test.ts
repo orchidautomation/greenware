@@ -460,7 +460,7 @@ test("the yes to an address says nothing of the gate: a wait, a stop or a no bes
   again();
   approveShown(t.f, REF, { by: "dana", comment: "1: champions; 2: hold-their-accounts" });
   confirm([0, "Riley Novak, riley@acme.example, active"]);
-  for (const x of GATE_ARTIFACTS.B) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
+  for (const x of GATE_ARTIFACTS.B) if (!/^(?:audit|build)\./.test(x)) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
   writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap-1", verdicts: [{ id: "A1", status: "passed", evidence: "40 of 40 rows matched" }] }));
   savePlay(t.f, auditedPlay(t.f, { ...play(), stage: "gate_b", status: "gate" }));
   expect(saysOf(() => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", comment: words, vouched: { address: [words] } }))).toContain("isn't a plain yes");
@@ -673,6 +673,7 @@ test("the same rule for a stop, a reopening, an answer and a correction, and for
 /** The play where Audit stopped on two findings for a person. */
 function atAudit(): void {
   builtPlay(t.f, play());
+  writeFileSync(join(dir(), "audit.md"), "# Audit\n");
   savePlay(t.f, { ...play(), stage: "audit", status: "manual", statusMessage: "Needs a human", attempts: [{ stage: "audit", attempt: 1, startedAt: "2026-12-25T00:00:00Z", endedAt: "2026-12-25T00:01:00Z", runner: "scripted", errors: [], outcome: "success" }] });
   writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap_1", verdicts: [{ id: "A1", status: "passed", evidence: "run 1" }] }));
   writeFileSync(join(dir(), "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "safety", severity: "needs_human", finding: "who gets the alerts" }, { area: "style", severity: "needs_human", finding: "pick the sender" }] }));

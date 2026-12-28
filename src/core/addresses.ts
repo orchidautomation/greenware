@@ -42,9 +42,7 @@ export const addressesIn = (text: string): string[] => addressesAt(text).map((x)
 
 /** The line or answer an address stands in; both lines, where it is broken over two. */
 export function lineAround(text: string, start: number, end: number): string {
-  // The address may begin with the semicolon itself (";@acme.example"): only what stands before it ends the line there.
-  const before = text.slice(0, start);
-  const from = Math.max(before.lastIndexOf("\n"), before.lastIndexOf(";")) + 1;
+  const from = Math.max(text.lastIndexOf("\n", start - 1), text.lastIndexOf(";", start - 1)) + 1;
   const to = text.slice(end).search(/[\n;]/);
   return text.slice(from, to < 0 ? text.length : end + to).trim();
 }

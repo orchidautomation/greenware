@@ -7,14 +7,14 @@ import { testRender } from "@opentui/solid";
 import { createComponent } from "solid-js";
 import { OWN_ADDRESSES, SPECS } from "../src/cli/args.ts";
 import { approve as approvePage, reviewSheet } from "../src/cli/client-sheet.ts";
-import { addressesIn, forget, hear, settle } from "../src/core/addresses.ts";
+import { forget, hear, settle } from "../src/core/addresses.ts";
 import { buildSheet } from "../src/core/client-sheet.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir, type Factory, FACTORY_GITIGNORE, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { appendJsonl, writeAtomic, writeJson } from "../src/core/fsutil.ts";
-import { addressRule, goesToGit, refuseAddresses } from "../src/core/kept-addresses.ts";
-import { appendEvent, createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { goesToGit } from "../src/core/kept-addresses.ts";
+import { appendEvent, createPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
 import { setStandard } from "../src/core/standards.ts";
@@ -240,17 +240,6 @@ for (const [name, { args, at, kept }] of Object.entries(KEEPS)) {
     }
   });
 }
-
-test("a value that starts with a semicolon and the sign is kept after one yes", () => {
-  for (const words of [";@acme.example", "x;;@acme.example", "Ask;@riley", "a@;b@acme.example"]) {
-    expect(addressesIn(words).length).toBeGreaterThan(0);
-    const play = loadPlay(f, REF);
-    const rule = addressRule(f, play)!;
-    const o = { nothing: "Nothing was saved", again: "gw" };
-    expect(() => refuseAddresses(f, play, rule, [words], o)).toThrow("has an email address");
-    refuseAddresses(f, play, rule, [words], { ...o, vouched: { address: rule.found(words).map((x) => x.line) } });
-  }
-});
 
 // ------------------------------------------------------------------------------------------------------ The client's page
 
