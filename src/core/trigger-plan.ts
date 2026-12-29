@@ -100,11 +100,12 @@ export type RowlessCheck = "node-test" | "code-test" | "graph";
  * carry their own inputs; a graph check reads the draft, so it proves only a `deterministic` assertion, never a
  * holdout score or a judgment.
  */
-export function rowlessCheck(assertion: { tool: string; kind?: string }): RowlessCheck | null {
-  if (ROW_RUN_TOOL.test(assertion.tool)) return null;
-  const test = NODE_TEST_TOOL.exec(assertion.tool)?.[0];
+export function rowlessCheck(assertion: { tool?: string; kind?: string }): RowlessCheck | null {
+  const tool = assertion.tool ?? "";
+  if (ROW_RUN_TOOL.test(tool)) return null;
+  const test = NODE_TEST_TOOL.exec(tool)?.[0];
   if (test) return test === "code test" ? "code-test" : "node-test";
-  return assertion.kind === "deterministic" && GRAPH_CHECK_TOOL.test(assertion.tool) ? "graph" : null;
+  return assertion.kind === "deterministic" && GRAPH_CHECK_TOOL.test(tool) ? "graph" : null;
 }
 
 /**
@@ -113,7 +114,7 @@ export function rowlessCheck(assertion: { tool: string; kind?: string }): Rowles
  * step. What the claim says isn't judged from its words: a person reads every check that rests only on a step test at
  * Gate B, and gives a reason to publish on it.
  */
-export function stepTestRefusal(assertion: { kind?: string; tool: string }, nodeTypes: readonly (string | undefined)[]): string | null {
+export function stepTestRefusal(assertion: { kind?: string; tool?: string }, nodeTypes: readonly (string | undefined)[]): string | null {
   if (rowlessCheck(assertion) !== "node-test") return "its contract tool isn't `workflows nodes test`";
   if (assertion.kind !== "deterministic") return `it is a ${assertion.kind ?? "judgment"} check, not a deterministic one`;
   if (!nodeTypes.length || nodeTypes.some((t) => t !== "code" && t !== "conditional")) return "its pathNode isn't a code or conditional step";
@@ -142,7 +143,7 @@ const quote = (values: readonly string[]) => values.map((v) => `"${v}"`).join(",
  */
 export function triggerPlanErrors(
   triggers: ReadonlyArray<{ need: TriggerNeed; type: string }>,
-  opts: { dataPlan: boolean; sourceOrigins: readonly string[]; assertions?: ReadonlyArray<{ tool: string; kind?: string }> },
+  opts: { dataPlan: boolean; sourceOrigins: readonly string[]; assertions?: ReadonlyArray<{ tool?: string; kind?: string }> },
 ): string[] {
   const errors: string[] = [];
   for (const [i, t] of triggers.entries()) {

@@ -506,13 +506,17 @@ export const KeptAgreed = z.object({
   mac: z.string(),
 });
 
+/** The whole statement of a cost cap. The engine compares these with metered spend itself, so they need no tool. */
+const COST_CAP_STATEMENT = /^cost:\s*\d+(?:\.\d+)?\/(?:run|month)$/;
+
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),
   statement: z.string().trim().min(1),
   kind: z.enum(["deterministic", "holdout", "judgment"]),
   evidence: z.string().trim().min(1),
-  tool: z.string().trim().min(1),
+  /** Required on every assertion except a `cost:<credits>/run` or `cost:<credits>/month` cap (see Assertion below). */
+  tool: z.string().trim().min(1).optional(),
   threshold: z.string().optional(),
   status: z.enum(["pending", "claimed", "passed", "step_tested", "failed", "unverified"]).default("pending"),
   /** Set only by the engine from the Verify stage's verdicts. */
@@ -522,6 +526,10 @@ export const Assertion = z.object({
    * answer the person typed is cited here by some assertion, or listed under spec.md "## Answers not tested".
    */
   answers: z.array(z.string().regex(/^Q\d+$/)).optional(),
+}).superRefine((a, ctx) => {
+  if (a.tool === undefined && !COST_CAP_STATEMENT.test(a.statement.trim())) {
+    ctx.addIssue({ code: "custom", path: ["tool"], message: "Invalid input: expected string, received undefined" });
+  }
 });
 export type Assertion = z.infer<typeof Assertion>;
 

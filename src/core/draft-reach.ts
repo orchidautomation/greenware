@@ -419,7 +419,15 @@ export function snapshotGraph(answer: unknown, workflowId: string, snapshotId: s
   if (!isRecord(answer) || answer.id !== snapshotId || !isRecord(answer.workflow) || answer.workflow.id !== workflowId) return null;
   if (!Array.isArray(answer.nodes) || !answer.nodes.every(isRecord) || !Array.isArray(answer.edges) || !answer.edges.every(isRecord)) return null;
   const empty = (v: unknown) => v === null || v === undefined || (Array.isArray(v) && !v.length);
-  const nodes = (answer.nodes as Raw[]).map(({ nodeConfig, ...n }) => {
+  // A version keeps a tool's action under `toolData`, beside Clay's description of its inputs; `graph get` has it on the tool.
+  const flat = (t: unknown): unknown => {
+    if (!isRecord(t) || !isRecord(t.toolData) || t.actionKey !== undefined) return t;
+    const { toolData, ...own } = t;
+    const { type, parameters: _described, ...data } = toolData as Raw;
+    return { ...data, toolType: type, ...own };
+  };
+  const nodes = (answer.nodes as Raw[]).map(({ nodeConfig, ...raw }) => {
+    const n: Raw = Array.isArray(raw.tools) ? { ...raw, tools: raw.tools.map(flat) } : raw;
     if (!isRecord(nodeConfig)) return n;
     const shown = Object.fromEntries(Object.entries(n).filter(([, v]) => !empty(v)));
     // A setting the version holds twice, with two values, stays in both places: no reader takes either for fixed.

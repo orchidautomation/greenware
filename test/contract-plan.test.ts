@@ -197,6 +197,24 @@ test("the node that really calls a function named like its output is still held 
   );
 });
 
+test("a step that cites its function's id is not read as calling another function whose name is one of its inputs (GitHub #459)", () => {
+  const catalog = {
+    functions: [
+      { id: "wf_abc123def456", name: "Company Status", kind: "workflow", inputs: ["Company Domain"], outputs: ["Company Status"] },
+      { id: "t_company_domain", name: "Company Domain", kind: "table_function", inputs: ["domain"], outputs: ["Domain"] },
+    ],
+  };
+  const caller = "4. Workflow function (subworkflow_call): Company, `wf_abc123def456`; `Salesforce Account ID` and `Company Domain`; inputs: `$.id`; outputs: `$.result.Company Status`. [verified]";
+  const { errors } = planPlay({ plan: workEmailPlan(caller), catalog });
+  expect(errors().filter((e) => e.includes(" calls "))).toEqual([]);
+  // A Tool step that cites an id reads the same way.
+  const tool = planPlay({
+    plan: workEmailPlan("4. Tool (clay_function): Company Status `wf_abc123def456`; inputs: `$.id`, `Company Domain`; outputs: `$.result.Company Status`. [verified]"),
+    catalog,
+  });
+  expect(tool.errors().filter((e) => e.includes(" calls "))).toEqual([]);
+});
+
 test("Plan refuses an opt-out list step that reads a field no earlier node gives, and names the ones they do (ORCHID-762)", () => {
   const plan = readFileSync(join(SCRIPTED_DIR, "no-audiences", "plan", "plan.md"), "utf8");
   const step = "verbatim; inputs: `$.domain`;";

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Assertion } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -50,6 +51,13 @@ test("other schema errors in the contract are reported as they are", () => {
   const errors = planErrors(c).filter((e) => e.startsWith("contract.json"));
   expect(errors.some((e) => e.startsWith("contract.json: assertions.0.statement:"))).toBe(true);
   expect(errors.join("\n")).not.toContain("--waive-gold");
+});
+
+test("a cost cap needs no tool, while every other assertion still does (GitHub #461)", () => {
+  const base = { id: "A1", statement: "cost:12/run", kind: "deterministic", evidence: "a person set a cap", status: "pending" };
+  expect(Assertion.safeParse(base).success).toBe(true);
+  expect(Assertion.safeParse({ ...base, statement: "The cap keeps the ten highest-ranked" }).success).toBe(false);
+  expect(Assertion.safeParse({ ...base, tool: "gw clay workflows test-data run" }).success).toBe(true);
 });
 
 test("the parts of the contract Plan doesn't edit are left to Spec's check", () => {

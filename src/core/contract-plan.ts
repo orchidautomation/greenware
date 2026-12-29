@@ -162,7 +162,10 @@ const CANNOT_CALL: ReadonlySet<NodeKind> = new Set(["trigger", "code", "conditio
  */
 function calledFunctions(text: string, kind: NodeKind, catalog: CatalogFunction[], citedIds: ReadonlySet<string>): CatalogFunction[] {
   if (CANNOT_CALL.has(kind)) return [];
-  return catalog.filter((fn) => citesFunctionId(text, fn) || (!citedIds.has(fn.id) && namesFunctionByName(text, fn)));
+  // A step that cites a function's id says which one it calls. Its inputs may share a name with another
+  // catalog function (an input named "Company Domain" beside the function "Company Domain"): the id decides.
+  if (catalog.some((fn) => citesFunctionId(text, fn))) return catalog.filter((fn) => citesFunctionId(text, fn));
+  return catalog.filter((fn) => !citedIds.has(fn.id) && namesFunctionByName(text, fn));
 }
 
 /** The type phrase `prompts/stages/plan.md` requires each `## Primitives` item to start with. */

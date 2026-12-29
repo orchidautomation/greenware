@@ -428,7 +428,7 @@ export interface PathScope {
 export type PathTarget =
   | { kind: "nodes"; names: string[] }
   | { kind: "trigger"; trigger: PathTrigger }
-  | { kind: "ambiguous"; matches: string[] }
+  | { kind: "ambiguous"; matches: string[]; /** Set when an exact step name is also the name the plan calls its trigger. */ sharedTrigger?: string }
   | { kind: "none" };
 
 /** The word for a node's kind that people put before its name: `Code: fit score`, `Run output: held`. */
@@ -513,7 +513,10 @@ export function resolvePathNode(pathNode: string, scope: PathScope): PathTarget 
   const exact = nodes.find((n) => norm(n.name) === norm(pathNode));
   const called = calledTriggers(pathNode, scope);
   const ambiguous = (names: string[], triggers: readonly PathTrigger[]): PathTarget => ({ kind: "ambiguous", matches: [...names, ...triggers.map((t) => `${t.name} (${t.type} trigger)`)] });
-  if (exact) return called.length ? ambiguous([exact.name], called) : { kind: "nodes", names: [exact.name] };
+  if (exact) {
+    if (!called.length) return { kind: "nodes", names: [exact.name] };
+    return { kind: "ambiguous", matches: [exact.name, ...called.map((t) => `${t.name} (${t.type} trigger)`)], sharedTrigger: exact.name };
+  }
   const triggers = [...new Set([...namedTriggers(pathNode, scope.triggers, scope.triggerRows ?? []), ...called])];
   const loose = namedNodes(pathNode, nodes);
   if (triggers.length + loose.length > 1) return ambiguous(loose, triggers);
