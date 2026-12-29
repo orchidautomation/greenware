@@ -708,7 +708,7 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
  * Returns what only the agent can put right, and then writes nothing. A missing file, invalid JSON and a research.md
  * with no place for the rows are left as they are for the validator, which stays strict and judges the completed file.
  */
-export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[], map: AudienceMap | null = null): string[] {
+export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[], map: AudienceMap | null = null, write = true): string[] {
   if (!hasAudienceInventory(facts)) return [];
   const found = regularFile(dir, AUDIENCES_FILE);
   if (found === "missing") return [];
@@ -741,6 +741,7 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const parsed = AudienceResolutionSchema.safeParse({ roles, ...reasons });
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
 
+  if (!write) return [];
   const after = `${JSON.stringify({ ...parsed.data, roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
   if (after !== before) rewriteKeepingDate(path, after);
   if (research === "regular") {

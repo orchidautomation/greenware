@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { classify } from "../clay/classes.ts";
-import { argParts, type ClayCallResult, clayx, errorEnvelope, EXIT_DENIED, factoryAudiences } from "../clay/clayx.ts";
+import { argParts, type ClayCallResult, clayx, errorEnvelope, EXIT_DENIED, factoryAudiences, unsafePathArg } from "../clay/clayx.ts";
 import { assertStageContext, ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../clay/target.ts";
 import { loadFactory, type Factory } from "../core/factory.ts";
 import { checkedAudienceUpdate, PersonNeeded, StartRefused } from "../core/live-lists.ts";
+import { playDir } from "../core/play.ts";
 import { hideClayAnswer } from "../core/private-data.ts";
 
 export interface GwClayResult {
@@ -57,38 +58,54 @@ function resolveNodeRefs(value: unknown, ids: Map<string, string>): unknown {
 export function bulkCreateNodes(f: Factory, t: NonNullable<ReturnType<typeof resolveClayTarget>>, bulk: { wf: string; dir: string; rest: string[] }): GwClayResult {
   const { wf, dir } = bulk;
   if (!wf || !dir) return { exitCode: 2, stdout: "", stderr: errorEnvelope("usage", "gw clay workflows nodes create <wf> --input-dir <dir> needs a workflow and a folder of node JSON files") };
+  const cwd = t.play && t.stage !== "human" ? playDir(f, t.play) : process.cwd();
+  const badDir = unsafePathArg(["--input-dir", dir], cwd);
+  if (badDir !== null) return { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope("path_outside_play", `argument ${JSON.stringify(badDir.slice(0, 80))} points outside the play folder; use a relative path inside it`) };
   let files: string[];
   try {
-    files = readdirSync(dir).filter((x) => x.endsWith(".json")).sort();
+    files = readdirSync(resolve(cwd, dir)).filter((x) => x.endsWith(".json")).sort();
   } catch (e) {
     return { exitCode: 2, stdout: "", stderr: errorEnvelope("file_unreadable", `couldn't read the node folder ${dir}: ${(e as Error).message}`) };
   }
   const o = { factory: f, client: t.client, stage: t.stage, play: t.play, mode: f.config.clay };
   const ids = new Map<string, string>();
   const existing = new Map<string, string>();
+  const g = clayx(["workflows", "graph", "get", wf, "--mode", "full"], o);
+  if (g.exitCode !== 0) {
+    const shown = shownAnswer(g);
+    return { exitCode: shown.exitCode, stdout: "", stderr: shown.stderr || errorEnvelope("failed", `couldn't read ${wf}'s graph before creating nodes`) };
+  }
   try {
-    const g = clayx(["workflows", "graph", "get", wf, "--mode", "full"], o);
-    if (g.exitCode === 0) {
-      const body = JSON.parse(g.stdout) as { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }>; summary?: { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }> } };
-      for (const n of [...(body.nodes ?? []), ...(body.summary?.nodes ?? [])]) {
-        const id = typeof n.id === "string" ? n.id : typeof n.nodeId === "string" ? n.nodeId : "";
-        const name = typeof n.name === "string" ? n.name : "";
-        if (id && name) existing.set(name.toLowerCase(), id);
-      }
+    const body = JSON.parse(g.stdout) as { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }>; summary?: { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }> } };
+    for (const n of [...(body.nodes ?? []), ...(body.summary?.nodes ?? [])]) {
+      const id = typeof n.id === "string" ? n.id : typeof n.nodeId === "string" ? n.nodeId : "";
+      const name = typeof n.name === "string" ? n.name : "";
+      if (id && name) existing.set(name.toLowerCase(), id);
     }
   } catch {
-    // A graph that can't be read only means no existing step is skipped; creating each step says why soon.
+    return { exitCode: 2, stdout: "", stderr: errorEnvelope("file_unreadable", `couldn't read ${wf}'s graph before creating nodes`) };
   }
   const created: Array<{ file: string; name: string; nodeId: string }> = [];
   const skipped: Array<{ file: string; name: string; nodeId: string }> = [];
   for (const file of files) {
     const stem = file.replace(/\.json$/, "");
+    const path = join(dir, file);
+    const badFile = unsafePathArg(["--file", path], cwd);
+    if (badFile !== null) return { exitCode: EXIT_DENIED, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("path_outside_play", `argument ${JSON.stringify(badFile.slice(0, 80))} points outside the play folder; use a relative path inside it`) };
+    let text: string;
+    try {
+      text = readFileSync(resolve(cwd, path), "utf8");
+    } catch {
+      return { exitCode: 2, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("file_unreadable", `${file} can't be read from ${dir}`) };
+    }
     let payload: unknown;
     try {
-      payload = JSON.parse(readFileSync(join(dir, file), "utf8"));
-      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("not a JSON object");
-    } catch (e) {
-      return { exitCode: 2, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("file_unreadable", `${join(dir, file)}: ${(e as Error).message}`) };
+      payload = JSON.parse(text);
+    } catch {
+      return { exitCode: 2, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("file_unreadable", `${file} is not valid JSON`) };
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return { exitCode: 2, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("file_unreadable", `${file} must hold a JSON object`) };
     }
     const obj = payload as Record<string, unknown>;
     const name = typeof obj.name === "string" && obj.name.trim() ? obj.name : stem;
@@ -101,7 +118,10 @@ export function bulkCreateNodes(f: Factory, t: NonNullable<ReturnType<typeof res
     }
     const resolved = resolveNodeRefs(obj, ids);
     const r = clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify(resolved)], o);
-    if (r.exitCode !== 0) return { exitCode: r.exitCode, stdout: JSON.stringify({ created, skipped }), stderr: r.stderr || errorEnvelope("failed", `creating ${file} failed`) };
+    if (r.exitCode !== 0) {
+      const shown = shownAnswer(r);
+      return { exitCode: shown.exitCode, stdout: JSON.stringify({ created, skipped }), stderr: shown.stderr || errorEnvelope("failed", `creating ${file} failed`) };
+    }
     let nodeId = "";
     try {
       const answer = JSON.parse(r.stdout) as { nodeId?: unknown; id?: unknown };

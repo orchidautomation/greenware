@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { planNobodyFunctionErrors } from "../src/core/plan-nobody.ts";
 import { planRows } from "../src/core/plan-graph.ts";
 import { replannedLines } from "../src/core/review.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { stageEnv } from "../src/core/engine.ts";
 import { stageCheck } from "../src/core/stage-check.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
@@ -13,20 +15,27 @@ import { type TempFactory, tempFactory } from "./helpers.ts";
 let t: TempFactory;
 afterEach(() => t?.cleanup());
 
-test("gw validate's core check is the engine's: the same errors for the stage's files", () => {
+test("gw validate runs the engine's file-only checks for the stage, without writing files", () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
   const dir = playDir(t.f, play);
   cpSync(join(SCRIPTED_DIR, "lookalikes", "plan"), dir, { recursive: true });
   cpSync(join(SCRIPTED_DIR, "lookalikes", "spec", "contract.json"), join(dir, "contract.json"));
+  writeFileSync(join(dir, "plan.md"), "# Plan\n\nTo do.\n");
   const state = { ...loadPlay(t.f, play), stage: "plan" as const };
   savePlay(t.f, state);
-  expect(stageCheck(t.f, state)).toEqual(validateStage("plan", dir, t.f.config, "acme/p1", "workflow"));
-
-  writeFileSync(join(dir, "plan.md"), "# Plan\n\nTo do.\n");
   const errors = stageCheck(t.f, state);
   expect(errors.length).toBeGreaterThan(0);
-  expect(errors).toEqual(validateStage("plan", dir, t.f.config, "acme/p1", "workflow"));
+  for (const e of validateStage("plan", dir, t.f.config, "acme/p1", "workflow")) expect(errors).toContain(e);
+
+  // A Research validation leaves the play's audiences.json and research.md untouched.
+  const rdir = playDir(t.f, createPlay(t.f, "acme", "research play", { id: "r1" }));
+  cpSync(join(SCRIPTED_DIR, "lookalikes", "research"), rdir, { recursive: true });
+  const research = { ...loadPlay(t.f, { client: "acme", id: "r1" }), stage: "research" as const };
+  const before = ["audiences.json", "research.md"].map((f) => readFileSync(join(rdir, f), "utf8"));
+  stageCheck(t.f, research);
+  const after = ["audiences.json", "research.md"].map((f) => readFileSync(join(rdir, f), "utf8"));
+  expect(after).toEqual(before);
 });
 
 test("Plan refuses nobody on a step that cites a function Greenware can't read, and names the fix (GitHub #464)", () => {
@@ -60,7 +69,25 @@ test("a replan that changed only Who gets it shows just those cells at Gate A (G
   const lines = replannedLines(t.f, state);
   expect(lines.map((l) => l.text)).toEqual([
     "Back to Plan by itself: say who gets what",
-    'Only "Who gets it" changed from the plan you approved:',
+    'In the Graph table, only "Who gets it" changed from the plan you approved:',
     "  Find similar companies: nobody → a system: Clay tables",
   ]);
+});
+
+test("inside a stage, gw validate refuses another play before reading it", () => {
+  t = tempFactory();
+  const mine = createPlay(t.f, "acme", "mine", { id: "p1" });
+  const other = createPlay(t.f, "acme", "other", { id: "p2" });
+  writeFileSync(join(playDir(t.f, other), "plan.md"), "SECRET_OTHER_PLAY_MARKER\n");
+  const runId = "run-stage-1";
+  const startedAt = new Date().toISOString();
+  const running = { ...loadPlay(t.f, mine), stage: "plan" as const, status: "running" as const, attempts: [{ stage: "plan" as const, attempt: 1, startedAt, errors: [], runner: "headless", runId }] };
+  acquireLease(t.f, mine, runId);
+  savePlay(t.f, running);
+  const env = { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", ...stageEnv(t.f, loadPlay(t.f, mine)) };
+  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "validate", "acme/p2", "--json"], { env, cwd: t.f.root });
+  expect(r.exitCode).toBe(77);
+  const out = `${r.stdout}${r.stderr}`;
+  expect(out).toContain("gw validate only checks this stage's own play");
+  expect(out).not.toContain("SECRET_OTHER_PLAY_MARKER");
 });

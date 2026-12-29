@@ -34,7 +34,7 @@ afterEach(() => {
 /** This run's paths, back to the names the expectations use. */
 const named = (s: string) => s.replaceAll(base, "/T").replaceAll(CLAY_SKILLS, "/CLAY_SKILLS");
 
-const ALLOW = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
+const ALLOW = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(gw validate *)", "Bash(gw validate:*)"];
 
 const denyFor = (stage: string) => [
   "Bash(clay *)",

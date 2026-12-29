@@ -49,7 +49,7 @@ const OLDER = [
 const ANOTHER_COMMAND = /\bgw (?!clay\b)[a-z]+|`clay /;
 
 test("a stage's agent still has no tool that deletes a file or runs another command", () => {
-  expect([...STAGE_ALLOWED_TOOLS].sort()).toEqual(["Bash(gw clay *)", "Bash(gw clay:*)", "Edit", "Glob", "Grep", "Read", "Write"]);
+  expect([...STAGE_ALLOWED_TOOLS].sort()).toEqual(["Bash(gw clay *)", "Bash(gw clay:*)", "Bash(gw validate *)", "Bash(gw validate:*)", "Edit", "Glob", "Grep", "Read", "Write"]);
 });
 
 test("no message asks an agent to take a file away", () => {

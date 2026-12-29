@@ -1786,20 +1786,44 @@ async function main(argv: string[], io: Io): Promise<number> {
       return damaged.length || unverified.length ? 1 : 0;
     }
     case "validate": {
+      const { ClayTargetError, assertStageContext, renderClayTargetError, resolveClayTarget } = await import("../clay/target.ts");
+      let stagePlay: PlayRef | undefined;
+      if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
+        try {
+          const target = resolveClayTarget(f, { GW_PLAY: process.env.GW_PLAY, GW_STAGE: process.env.GW_STAGE, GW_CLIENT: process.env.GW_CLIENT }, {});
+          assertStageContext(f, target, process.env.GW_STAGE_PROOF);
+          if (target.stage === "human" || !target.play) {
+            throw new ClayTargetError("untrusted_stage", "GW_STAGE does not identify a current engine-started stage", { retryable: false, hint: "unset GW_STAGE, GW_PLAY and GW_STAGE_PROOF in your shell" });
+          }
+          stagePlay = target.play;
+        } catch (e) {
+          if (!(e instanceof ClayTargetError)) throw e;
+          const r = renderClayTargetError(e);
+          process.stderr.write(r.stderr);
+          return r.exitCode;
+        }
+      }
       const ref = existingPlay(f, need(p.positional[0], "play"));
+      if (stagePlay && (stagePlay.client !== ref.client || stagePlay.id !== ref.id)) {
+        const r = renderClayTargetError(new ClayTargetError("client_mismatch", `gw validate only checks this stage's own play (${refString(stagePlay)}), not ${refString(ref)}`, { retryable: false, hint: `run gw validate ${refString(stagePlay)}` }));
+        process.stderr.write(r.stderr);
+        return r.exitCode;
+      }
       const play = loadPlay(f, ref);
-      const { stageCheck } = await import("../core/stage-check.ts");
-      const errors = stageCheck(f, play);
+      const { stageCheckReport } = await import("../core/stage-check.ts");
+      const { errors, notRun } = stageCheckReport(f, play);
       if (io.json) {
-        io.emit({ ref: refString(play), stage: play.stage, ok: !errors.length, errors });
+        io.emit({ ref: refString(play), stage: play.stage, ok: !errors.length, errors, notRun });
         return errors.length ? 1 : 0;
       }
       if (!errors.length) {
         io.print(`✓ ${refString(play)} (${stageDef(play.stage).title}): no problems found.`);
+        for (const n of notRun) io.print(dim(`  not run here: ${n}`));
         return 0;
       }
       io.print(`${errors.length} problem${errors.length === 1 ? "" : "s"} in ${refString(play)} (${stageDef(play.stage).title}):`);
       for (const e of errors) io.print(`  ${e}`);
+      for (const n of notRun) io.print(dim(`  not run here: ${n}`));
       io.print(nextLine(`gw validate ${refString(play)}`, "again after fixing"));
       return 1;
     }

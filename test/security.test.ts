@@ -352,7 +352,7 @@ describe("what a stage's pane showed", () => {
       // The rules Claude Code is started with, and a shell that runs gw clay and nothing else.
       const { permissions } = JSON.parse(readFileSync(flag(claudeArgs(ctx), "--settings"), "utf8")) as { permissions: { allow: string[]; deny: string[] } };
       expect(covers(permissions.deny, "Read")).toBe(true);
-      expect(permissions.allow.filter((x) => x.startsWith("Bash"))).toEqual(["Bash(gw clay *)", "Bash(gw clay:*)"]);
+      expect(permissions.allow.filter((x) => x.startsWith("Bash"))).toEqual(["Bash(gw clay *)", "Bash(gw clay:*)", "Bash(gw validate *)", "Bash(gw validate:*)"]);
       for (const path of [file, "../../../.greenware/panes/acme--" + play.id + "/verify-1.txt"]) {
         const r = clayx(["workflows", "triggers", "csv", "upload", "trg_1", "--file", path], { factory: t.f, client: loadClient(t.f, "acme"), stage, play, mode: "twin" });
         expect([stage, r.exitCode]).toEqual([stage, EXIT_DENIED]);

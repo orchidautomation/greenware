@@ -1106,7 +1106,7 @@ A play stopped by [`gw pause`](#gw-pause) is listed as paused, and raises nothin
 gw validate <client>/<play> [--json]
 ```
 
-Runs the current stage's own validator and prints the errors the engine would fail that stage on, without running the stage or changing anything. It is for stage agents: the same checks back the engine's validation after a stage, so the two can't disagree. It makes no Clay call and spends no credits, and it writes nothing: only a stage's agent or a person can run it. Run it after writing the stage's files and fix what it reports until it exits `0`. It exits `1` when the files fail. `--json`: `{ref, stage, ok, errors}`.
+Runs the engine's file-only checks for the current stage and prints the errors the engine would fail that stage on, without running the stage or changing anything. It is for stage agents: the same checks back the engine's validation after a stage. It makes no Clay call and spends no credits, and it writes nothing. Checks that need a Clay read (such as Build's draft checks, Verify's run evidence, or Plan's cited-function reachability) are not run; `gw validate` names them under `not run here`, and the engine runs them after the stage. Inside a stage it only accepts that stage's own play. Run it after writing the stage's files and fix what it reports until it exits `0`. It exits `1` when the files fail. `--json`: `{ref, stage, ok, errors, notRun}`.
 
 ```txt
 $ gw validate acme/lookalikes-01
@@ -1540,10 +1540,10 @@ Change who they reach? [y/N] ›
 
 Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 
-`gw clay workflows nodes create <wf> --input-dir <dir>` is a Greenware extension that creates every `*.json` node file in `<dir>` in file-name order, each through the same guarded Clay create. In a later file, a `sourceNode` or `sourceNodeId` naming an earlier file's stem or node name is replaced with the id Clay created for that step. It stops at the first failure; nodes already in the workflow by name are skipped, so a rerun carries on without duplicates. It prints `{created: [{file, name, nodeId}], skipped: [...]}`. Build uses it to create all its nodes at once instead of one command per step.
+`gw clay workflows nodes create <wf> --input-dir <dir>` is a Greenware extension that creates every `*.json` node file in `<dir>` in file-name order, each through the same guarded Clay create. The folder must hold only node files (Build uses `build/nodes/`, with the trigger in `build/trigger.json`). In a later file, a `sourceNode` or `sourceNodeId` naming an earlier file's stem or node name is replaced with the id Clay created for that step. It stops at the first failure; nodes already in the workflow by name are skipped, so a rerun carries on without duplicates. Inside a stage, `<dir>` and every file must stay inside the play folder. It prints `{created: [{file, name, nodeId}], skipped: [...]}`. Build uses it to create all its nodes at once instead of one command per step.
 
 ```bash
-gw clay workflows nodes create wf_abc123 --input-dir build/
+gw clay workflows nodes create wf_abc123 --input-dir build/nodes/
 ```
 
 ```bash

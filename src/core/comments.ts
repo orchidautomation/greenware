@@ -10,7 +10,7 @@
 
 /** Commands that only show things: whatever follows a `#` changes nothing, so it is dropped. */
 const READS: ReadonlySet<string> = new Set([
-  "status", "show", "questions", "logs", "wait", "board", "models", "blueprints", "blueprint show", "bench list", "version", "help", "doctor", "inbox",
+  "status", "show", "validate", "questions", "logs", "wait", "board", "models", "blueprints", "blueprint show", "bench list", "version", "help", "doctor", "inbox",
   "client status", "client sheet", "client list", "client decisions", "client callers", "client audience list", "skills status", "herdr doctor",
 ]);
 

@@ -735,7 +735,7 @@ export function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
   if (shape(old) !== shape(current)) return out;
   const changed = old.filter((x, i) => x.gets !== (current[i]?.gets ?? ""));
   if (!changed.length) return out;
-  out.push({ text: 'Only "Who gets it" changed from the plan you approved:', tone: "heading" });
+  out.push({ text: 'In the Graph table, only "Who gets it" changed from the plan you approved:', tone: "heading" });
   for (const x of changed) out.push({ text: `  ${x.name}: ${x.gets || "—"} → ${current.find((n) => n.name === x.name)?.gets || "—"}`, tone: "warn" });
   return out;
 }
