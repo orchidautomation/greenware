@@ -322,6 +322,8 @@ describe("nothing is guessed", () => {
           // Anything else gw would read as the default: only the recommendation by its name takes it at once.
           ...["skip!!", "Skip…", "just skip", "_skip_", "skip?", "no whatever", "nope, whatever", "as recommended, no", "don't care"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
           ...["nope, whatever", "sorry no whatever", "as recommended, no"].map((no) => [`1 yes, 2 ${no}, 3 yes`, "yes", yes, "yes"]),
+          ["1: drop 2; rest as recommended", "drop 2", yes, yes],
+          ["1: drop 2; 2, 3: yes", "drop 2", "yes", "yes"],
           // Another question's number inside an answer, though that question has a yes of its own.
           ["1 yes, 2 yes, 3 yes, but not 2", "yes", "yes", "yes, but not 2"],
           ["1 yes, 2 yes, 3 yes. Skip 2.", "yes", "yes", "yes. Skip 2"],
@@ -331,6 +333,7 @@ describe("nothing is guessed", () => {
           ["1 yes, 2 no, 3 yes", "yes", "no", "yes"],
           ["1: yes; 2: no; rest as recommended", "yes", "no", yes],
           ["1: 25 a day; rest as recommended", "25 a day", yes, yes],
+          ["1: 25; rest as recommended", "25", yes, yes],
           ["all as recommended", yes, yes, yes],
           ["1 yes, 2 the default, 3 yes", "yes", yes, "yes"],
           ["1 yes, 2 as recommended please, 3 yes", "yes", yes, "yes"],
@@ -338,7 +341,7 @@ describe("nothing is guessed", () => {
         ]) for (const reviewed of [false, true]) expect([kind, words, answer(kind, words!, undefined, reviewed)]).toEqual([kind, words, answers]);
       }
       // With a question left open, the command asks for its answer: it never takes the recommendation the person may have turned down.
-      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes", "1: yes; 3: yes; not 2", "1 yes, 3 yes but only after 2 is live"]) {
+      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes", "1: yes; 3: yes; not 2", "1 yes, 3 yes but only after 2 is live", "1 yes; no to the rest", "1 yes; skip all"]) {
         const said = String(answer("workflow", words));
         expect([words, said]).toEqual([words, expect.stringMatching(/Still open: .*To approve, .*gw approve .*[12]: <your ruling>/)]);
         expect([words, said.includes("--as-is"), said.includes("rest as recommended")]).toEqual([words, false, false]);
