@@ -1207,6 +1207,8 @@ interface SortedWords {
   refused: string[];
   /** The refused ones that answer a decision in the person's own words: right as they are, once they have seen what Build is told. */
   confirm: { line: string; names: string[] }[];
+  /** An answer may be about another question than its own, so every answer is shown first. */
+  doubt: boolean;
   /** Rulings that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
   unsettled: Unsettled[];
   /** The parts of the words that gave one decision different answers. */
@@ -1294,6 +1296,8 @@ const afterKey = (text: string, key: string): string | null => {
 };
 /** Takes the recommendation of a decision the plan holds as data, by saying so. */
 const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?(?:you )?recommend(?:ed)?$/i.test(bare(answer));
+/** An answer that is only the recommendation, by that name: "the default", "ok, as recommended", "go with your recommendation, thanks". */
+const NAMES_DEFAULT = /^(?:(?:ok|okay|yes)[\s,]+)?(?:(?:take|use|go with|accept|keep) )?(?:the |your |its |as (?:you )?)?(?:defaults?|recommend(?:ations?|ed)?(?: one)?)(?:\W+(?:please|thanks|thank you))?$/i;
 const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
@@ -1603,37 +1607,50 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     }).map((d) => d.name);
 
   /**
-   * Whether this answer may be about a question that a list ("2, 3 yes") or "the rest" would answer: "1 yes, not 2, rest as
-   * recommended", "1, skip 2, 3 yes". gw can't tell a refusal from other words, so it doesn't guess: the person sees each
-   * answer before Build does. Typed with its own number and colon, one that says a single thing is only about its own.
+   * Whether this answer leaves another question's in doubt. gw can't tell a refusal from other words, so it never goes on
+   * from a guess: an answer in the person's own words approves at once only where every other question has an answer of its
+   * own, or where it stands behind its number and a colon, says a single thing, and "rest as recommended" follows on its own.
+   * "1 yes, not 2, rest as recommended" and "1, skip 2, 3 yes" are shown back, with every answer.
    */
-  const mayMeanAnother = ({ text, line, said }: (typeof typed)[number]): boolean => {
-    if (!said?.label || plainYes(said.answer) || /^(?:no|nope)[.!]?$/i.test(said.answer.trim()) || asRecommended(said.answer)) return false;
+  const inOwnWords = ({ text, line, said }: (typeof typed)[number]): boolean => {
+    if (!said?.label) return false;
+    // "Q2: no; all as recommended" on a function's spec, whose question is 2: gw can't place Q2, and the rest would say yes to 2.
+    const unplaced = idsIn(said.label).filter((id) => !byName.has(id)).map((id) => id.replace(/^\D+/, ""));
+    const own = (d: OpenDecision) => typed.some((x) => x.said?.names.length === 1 && x.said.names[0] === d.name);
+    if (open.some((d) => unplaced.includes(d.name) && !own(d) && typed.some((x) => x.said && (!x.said.label || x.said.names.includes(d.name))))) return true;
+    const answer = said.answer.trim();
+    if (plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer)) return false;
+    const about = open.filter((d) => said.names.includes(d.name));
+    const chosen = about.length > 0 && about.every((d) => (d.recommendation && bare(answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, answer)));
+    // `gw answer` takes the default for "skip", "whatever" and "nope, you decide". Here that would be a yes, and each could as
+    // well be a no: only an answer that names the recommendation, and says nothing else, takes it at once.
+    // One without a word, such as "-", decides nothing and is asked again.
+    if (!chosen && /\p{L}/u.test(answer) && classifyReply(answer) === "default" && !NAMES_DEFAULT.test(bare(answer))) return true;
     const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
-    const alone = new Set(typed.flatMap((x) => (x.said?.names.length === 1 ? x.said.names : [])));
-    const others = open.filter((d) => !said.names.includes(d.name) && !alone.has(d.name));
-    const says = (d: OpenDecision) => [d.name, ...keysOf(d)].some((name) => [...said.answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(said.answer.slice(m.index + m[0].length).replace(/^\s*out\b/i, "").trim())));
-    const names = others.some(says);
-    // "1-3 yes except 2".
-    if (said.names.length > 1 && open.some((d) => said.names.includes(d.name) && says(d))) return true;
-    const chosen = open.some((d) => said.names.includes(d.name) && ((d.recommendation && bare(said.answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, said.answer))));
-    // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one. On a review that shows each
-    // recommendation, gw's own "rest as recommended" is a yes to those.
-    const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;]\s|\s[-–—]\s|\b(?:but|not|except|without)\b/i.test(said.answer.trim());
-    return typed.some((x) => {
-      if (!x.said || x.text === text || x.said.names.some((n) => said.names.includes(n))) return false;
-      if (!x.said.label) return names || (!chosen && /\s/.test(said.answer.trim()) && (!colon({ text, line }) || (goesOn && !(onReview && AS_PRINTED.test(x.text)))));
-      if (x.said.names.length < 2) return false;
-      if (!names && typed.indexOf(x) < typed.findIndex((y) => y.said?.names.includes(said.names[0]!))) return false;
-      const ends = /[.;!?]$/.test(text) || (line.includes(text) && /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)));
-      return names || !colon({ text, line }) || (x.line === line && !(colon(x) && ends));
+    // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
+    const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]\d+)\b/i.test(answer);
+    if (said.names.length > 1 && !chosen && (goesOn || !colon({ text, line }))) return true;
+    // Another question named inside this answer, by its number or key. An amount ("within 2 weeks") names none; "leave 2 out of it" does.
+    const names = (d: OpenDecision) => !said.names.includes(d.name) && [d.name, ...keysOf(d)].some((name) => [...answer.matchAll(new RegExp(String.raw`(?<![\w.])0*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => /^\s*out\b/i.test(answer.slice(m.index + m[0].length)) || !counted(answer.slice(m.index + m[0].length).trim())));
+    // "1 yes, 2 yes, 3 yes, but not 2", where that question would get a yes; and "1: yes, but not 2; rest as recommended".
+    const saysYes = (d: OpenDecision) => typed.some((x) => x.said?.names.includes(d.name) && (plainYes(x.said.answer) || classifyReply(x.said.answer) === "default"));
+    if (!chosen && open.some((d) => names(d) && ((!colon({ text, line }) && saysYes(d)) || (!own(d) && (saysYes(d) || typed.some((x) => x.said && !x.said.label)))))) return true;
+    const at = typed.findIndex((x) => x.said?.names.includes(said.names[0]!));
+    return typed.some((x, i) => {
+      if (!x.said || x.said.names.some((n) => said.names.includes(n))) return false;
+      if (!x.said.label) {
+        const alone = /^(?:and )?(?:the )?(?:all|rest|others) (?:as )?recommended[.!]?$/i.test(x.text.trim()) && (x.line === x.text || /,\s*$/.test(x.line.slice(0, x.line.indexOf(x.text))));
+        return !chosen && !(colon({ text, line }) && alone && !goesOn);
+      }
+      if (x.said.names.length < 2 || (chosen && i < at)) return false;
+      return !(colon({ text, line }) && (colon(x) || (x.line.includes(x.text) && asRecommended(x.said.answer))) && !goesOn && (x.line !== line || i < at || /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)) || /[.;!?]$/.test(text)));
     });
   };
   // Then every answer is shown, not only that one: what the list or the rest gives the other question is what to look at.
-  const inDoubt = !signed && typed.some((x) => !x.stands && mayMeanAnother(x));
+  const inDoubt = !signed && typed.some((x) => !x.stands && inOwnWords(x));
 
   const given: { text: string; names: string[]; answer: string; rest: boolean; stands: boolean }[] = [];
-  const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [] };
+  const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [], doubt: inDoubt };
   const holder = new Map<string, number>();
   /** Shown back first: right as it is, once the person has seen what Build is told. */
   const showBack = (line: string, names: string[]) => {
@@ -1935,8 +1952,13 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const still = (missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.${example ? ` Answer ${missing.length === 1 ? "it" : "each"} by its number or name, for example "${example}".` : ""}` : "") + also + noneGetIt(f, state, missing, also);
   const settled = { settled: sorted.rulings, means: meaningOf({ ...sorted, open }), asked: sorted.confirm.map((c) => c.line), open: missing.map((d) => d.name) };
   // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
-  // Next to a ruling gw can't place, a recommendation filled in could contradict it: each open one waits for their words.
-  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length);
+  // Next to a ruling gw can't place, or an answer that may be about another question, a recommendation filled in could
+  // contradict it: each open one waits for their words.
+  const doubt = sorted.doubt || (missing.length > 0 && sortWords(state, [...sorted.rulings, ...sorted.confirm.map((c) => c.line), "rest as recommended"].join("\n"), pending, open).doubt);
+  // "1: yes; 3: yes; not 2" or "1 yes; no to the rest": a line that is about question 2, and is no answer gw can read.
+  const left = sorted.refused.filter((l) => !sorted.confirm.some((c) => c.line === l));
+  const named = (d: OpenDecision) => left.some((l) => /\b(?:rest|others?|else|all|everything)\b/i.test(l) || [d.name, ...keysOf(d)].some((n) => new RegExp(String.raw`(?<![\w.])0*${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "i").test(l)));
+  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length || doubt || named(d));
   const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
 
@@ -2005,7 +2027,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
     const picks = plainYes(withAsIs.answers.get(x.name)!) ? `yes → "${pick.what}" (${which}${pick.id ? `, \`${pick.id}\`` : ""})` : `→ ${x.ruling}`;
     return `${x.question} ${picks}${pick.doubted ? " (this builds this version, whatever its text says)" : ""}`;
-  }).join("; ");
+  }).concat(sorted.confirm.filter((c) => !c.names.length).map((c) => `"${c.line}" → goes to Build as written, and answers none of the open questions`)).join("; ");
   const own = ruled.some((x) => !withAsIs.picked.has(x.name) && !asRecommended(withAsIs.answers.get(x.name) ?? ""));
   const why = toConfirm
     ? `${reps ? `${reps.reads}. ` : ""}Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
@@ -2020,7 +2042,10 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    { go: `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, again.beside, !again.asks || !!again.beside)}.`, back: `To send it back with your words: ${vague}${rejectCommand(f, state, gate, back, flags)}.${asksBeside(f, state, back)}` },
+    // `--as-is` never takes a recommendation the person hasn't been shown: it could be the question they turned down.
+    { go: doubt && missing.length && !again.asks
+      ? `To approve, put your decision in: ${approveCommand(f, state, gate, flags, again.beside, flags.asIs === true)}.`
+      : `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, again.beside, !again.asks || !!again.beside)}.`, back: `To send it back with your words: ${vague}${rejectCommand(f, state, gate, back, flags)}.${asksBeside(f, state, back)}` },
     words,
     canStand,
     { ...settled, left: sorted.refused },

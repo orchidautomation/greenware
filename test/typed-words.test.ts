@@ -382,7 +382,7 @@ test("rulings: every short way to finish works, one ruling for each question, an
   expect(refusal(() => sayA("1: yes, 2: 👎, 3: no"))).toContain("question 2 still needs your decision");
   // Either could be meant, so neither is guessed.
   expect(refusal(() => sayA("1. cap at 2. Then weekly"))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
-  expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; rest as recommended"');
+  expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; 2: <your ruling>; 3: <your ruling>"');
   // Two answers to one question: neither is taken, and "all" answers each of them.
   for (const [comment, first, second, command] of [
     ["1: yes; 2: no; 3: no; 1: only US", "1: yes", "1: only US", "2: no; 3: no; 1: <your ruling>"],

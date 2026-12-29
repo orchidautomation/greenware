@@ -7,10 +7,12 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { type ApprovalComment, approvalWords } from "../src/core/gates.ts";
-import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { type ApprovalComment, approvalWords, reviewGate } from "../src/core/gates.ts";
+import { advance } from "../src/core/engine.ts";
+import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { maestroBrief } from "../src/herdr/maestro.ts";
-import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -91,7 +93,11 @@ describe("what a person says is taken", () => {
       expect([words, say(words)]).toEqual([words, ALL]);
       expect([words, say(words, DATA)]).toEqual([words, DATA_ALL]);
     }
-    for (const words of ["1 icp, go with your recommendations for the rest", "1 icp. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    for (const words of ["1 closed-won, go with your recommendations for the rest", "1 closed-won. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["closed-won", ...ALL.slice(1)]]);
+    for (const words of ["1 icp, go with your recommendations for the rest", "1 icp. Rest as recommended. Approve."]) {
+      expect([words, say(words)]).toEqual([words, expect.stringContaining('→ "icp"; 2. ')]);
+      expect([words, again(words, true)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    }
     for (const words of ["1: closed-won; yes to the rest", "1 closed-won and yes to the others"]) expect([words, say(words, DATA)]).toEqual([words, ["closed-won (Closed-won accounts)", ...DATA_ALL.slice(1)]]);
   });
 
@@ -246,7 +252,7 @@ describe("nothing is guessed", () => {
     const skip = "1. Keep or skip personal emails? Recommended: skip.\n2. Email existing customers too? Recommended: yes.\n3. Send in New York time? Recommended: yes.\n";
     const data = [decision("personal", "Keep or exclude personal emails?", undefined, ["exclude", "Leave them out"], ["include", "Keep them"]), DATA[1]!, DATA[2]!];
     for (const [plan, lines] of [
-      [yes, ["1 yes, not 2, rest as recommended", "1 yes, skip 2 and yes to the rest", "1 yes, no to 2, yes to the rest", "1: yes, not 2, yes to the rest", "1: yes, not 2, rest as recommended", "1 yes, don't do 2, rest as recommended", "1 yes, drop 2 and go with your recommendations for the rest", "1 yes, ask me about 2, yes to the others", "1 yes, not the second, rest as recommended", "1: yes, not the customers one, rest as recommended", "1: yes, leave 2 out. Yes to the others", "1 yes but not, 2, 3 yes", "1 yes but leave out, 2 and 3 yes", "1 yes, not\n2, 3 yes", "1: yes but not 2, 2-3: yes", "1 weekly, 2 and 3 yes", "1-3 yes except 2"]],
+      [yes, ["1 yes, not 2, rest as recommended", "1 yes, skip 2 and yes to the rest", "1 yes, no to 2, yes to the rest", "1: yes, not 2, yes to the rest", "1: yes, not 2, rest as recommended", "1 yes, don't do 2, rest as recommended", "1 yes, drop 2 and go with your recommendations for the rest", "1 yes, ask me about 2, yes to the others", "1 yes, not the second, rest as recommended", "1: yes, not the customers one, rest as recommended", "1: yes, leave 2 out. Yes to the others", "1 yes, 2 skip, 3 yes", "1 yes; 2 skip; 3 yes", "1: yes; 2: skip; 3: yes", "1 and 3 yes, 2 skip", "2 skip, rest as recommended", "1: 25 a day and skip the second one, yes to the rest", "1: 25 a day and skip Q2, yes to the rest", "1: 25 a day and skip the second one. Rest as recommended", "1: only the US and don't email customers, yes to the rest", "1: 50 a day (no customers), yes to the rest", "1: yes, never email customers; 2, 3 yes", "1-3 yes, skip the second one", "1 weekly, rest as recommended", "1 yes but not, 2, 3 yes", "1 yes but leave out, 2 and 3 yes", "1 yes, not\n2, 3 yes", "1: yes but not 2, 2-3: yes", "1 weekly, 2 and 3 yes", "1-3 yes except 2"]],
       [skip, ["1, skip 2, 3 yes", "1, skip 2 and 3 yes", "1 skip 2, 3 yes", "1. skip 2, 3 yes"]],
       [data, ["1, exclude 2, 3 yes", "1 exclude 2, 3 yes", "1 exclude 2 and 3 yes"]],
       [TEXT, ["icp-or-wins yes, not skip-personal, rest as recommended"]],
@@ -260,8 +266,107 @@ describe("nothing is guessed", () => {
     expect(shown).toContain("--as-is");
     expect(again("1 yes, not 2, rest as recommended", true)).toEqual(["yes, not 2", "as recommended: yes", "as recommended: yes"]);
     // Nothing to doubt: an answer that is whole, about something else, or beside answers with their own numbers.
-    for (const [words, first] of [["1 no, rest as recommended", "no"], ["1 weekly, rest as recommended", "weekly"], ["1: only the US, rest as recommended", "only the US"], ["1: within 2 weeks, rest as recommended", "within 2 weeks"], ["1: 25 a day; rest as recommended", "25 a day"]] as const) expect([words, say(words, yes)]).toEqual([words, [first, "as recommended: yes", "as recommended: yes"]]);
+    for (const [words, first] of [["1 no, rest as recommended", "no"], ["1: weekly, rest as recommended", "weekly"], ["1: only the US, rest as recommended", "only the US"], ["1: within 2 weeks, rest as recommended", "within 2 weeks"], ["1: 25 a day; rest as recommended", "25 a day"]] as const) expect([words, say(words, yes)]).toEqual([words, [first, "as recommended: yes", "as recommended: yes"]]);
     expect(say("1 yes, but only the US, 2 no, 3 yes", yes)).toEqual(["yes, but only the US", "no", "yes"]);
+  });
+
+  test("a question turned down is shown back on a workflow's and a function's plain-text questions alike, and --as-is records what was shown", async () => {
+    const questions = "1. Cap at 50 a day? Recommended: yes.\n2. Email existing customers too? Recommended: yes.\n3. Send in New York time? Recommended: yes.\n";
+    const fn = tempFactory({ gold: true });
+    try {
+      const ref = createPlay(fn.f, "acme", "Normalize incoming domains as a reusable function", { id: "p-01" });
+      expect(await advance(fn.f, ref, { runner: new ScriptedRunner("function") })).toMatchObject({ stage: "gate_a", status: "gate" });
+      const at = join(playDir(fn.f, ref), "spec.md");
+      writeFileSync(at, readFileSync(at, "utf8").replace("## Acceptance criteria", `## Open decisions\n${questions}## Acceptance criteria`));
+      const kept = join(fn.f.root, "function-at-gate-a");
+      cpSync(playDir(fn.f, ref), kept, { recursive: true });
+      /** What Build is told of each question, or the refusal. */
+      const answer = (kind: "workflow" | "function", comment: string, asIs?: true, reviewed = false): string[] | string => {
+        const f = kind === "workflow" ? t.f : fn.f;
+        if (kind === "workflow") ask(questions);
+        else {
+          rmSync(playDir(f, ref), { recursive: true, force: true });
+          cpSync(kept, playDir(f, ref), { recursive: true });
+        }
+        let told: ApprovalComment | undefined;
+        try {
+          decideGate(f, ref, { gate: "A", decision: "approved", comment, asIs, ...(reviewed ? { expectedArtifactHash: reviewGate(f, ref, "A").hash } : {}), commented: (c) => (told = c) });
+        } catch (e) {
+          expect(loadPlay(f, ref).stage).toBe("gate_a");
+          return (e as Error).message;
+        }
+        expect(loadPlay(f, ref).stage).toBe("build");
+        return told!.rulings.map((r) => r.ruling);
+      };
+      const yes = "as recommended: yes";
+      const held = (kind: "workflow" | "function", words: string, answers: string[]) => {
+        const shown = `Nothing was approved yet: Build would be told exactly this, in your words, and would start right away: 1. Cap at 50 a day? → "${answers[0]}"; 2. Email existing customers too? → "${answers[1]}"; 3. Send in New York time? → "${answers[2]}"`;
+        const said = String(answer(kind, words));
+        // "in your words" stands there only when an answer isn't a recommendation.
+        expect([kind, words, said.replace("exactly this, and would", "exactly this, in your words, and would")]).toEqual([kind, words, expect.stringContaining(shown)]);
+        expect(said).toContain("--as-is");
+        // The same with the review it is for (--expect), as every command gw prints has it.
+        expect([kind, words, answer(kind, words, undefined, true)]).toEqual([kind, words, expect.stringContaining(`2. Email existing customers too? → "${answers[1]}"`)]);
+        expect([kind, words, answer(kind, words, true)]).toEqual([kind, words, answers]);
+      };
+      for (const kind of ["workflow", "function"] as const) {
+        for (const [words, ...answers] of [
+          ["1 yes, 2 skip, 3 yes", "yes", yes, "yes"],
+          ["1 and 3 yes, 2 skip", "yes", yes, "yes"],
+          ["2 skip, rest as recommended", yes, yes, yes],
+          ["1: 25 a day and skip the second one, yes to the rest", "25 a day and skip the second one", yes, yes],
+          ["1: 25 a day and skip Q2, yes to the rest", "25 a day and skip Q2", yes, yes],
+          ["1: only the US and don't email customers, yes to the rest", "only the US and don't email customers", yes, yes],
+          ["1: 50 a day (no customers), yes to the rest", "50 a day (no customers)", yes, yes],
+          ["1: yes; 2: skip; 3: yes", "yes", yes, "yes"],
+          // Anything else gw would read as the default: only the recommendation by its name takes it at once.
+          ...["skip!!", "Skip…", "just skip", "_skip_", "skip?", "no whatever", "nope, whatever", "as recommended, no", "don't care"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
+          ...["nope, whatever", "sorry no whatever", "as recommended, no"].map((no) => [`1 yes, 2 ${no}, 3 yes`, "yes", yes, "yes"]),
+          ["1: drop 2; rest as recommended", "drop 2", yes, yes],
+          ["1: leave 2 out of it; rest as recommended", "leave 2 out of it", yes, yes],
+          ["1: drop 2; 2, 3: yes", "drop 2", "yes", "yes"],
+          // Another question's number inside an answer, though that question has a yes of its own.
+          ["1 yes, 2 yes, 3 yes, but not 2", "yes", "yes", "yes, but not 2"],
+          ["1 yes, 2 yes, 3 yes. Skip 2.", "yes", "yes", "yes. Skip 2"],
+          ["1 yes, 2 yes, 3 yes, but not 2 please", "yes", "yes", "yes, but not 2 please"],
+        ]) held(kind, words!, answers);
+        for (const [words, ...answers] of [
+          ["1 yes, 2 no, 3 yes", "yes", "no", "yes"],
+          ["1: yes; 2: no; rest as recommended", "yes", "no", yes],
+          ["1: 25 a day; rest as recommended", "25 a day", yes, yes],
+          ["1: 25; rest as recommended", "25", yes, yes],
+          ["all as recommended", yes, yes, yes],
+          ["1 yes, 2 the default, 3 yes", "yes", yes, "yes"],
+          ["1 yes, 2 as recommended please, 3 yes", "yes", yes, "yes"],
+          ["1: yes; 2: go with your recommendation; 3: yes", "yes", yes, "yes"],
+        ]) for (const reviewed of [false, true]) expect([kind, words, answer(kind, words!, undefined, reviewed)]).toEqual([kind, words, answers]);
+      }
+      // With a question left open, the command asks for its answer: it never takes the recommendation the person may have turned down.
+      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes", "1: yes; 3: yes; not 2", "1 yes, 3 yes but only after 2 is live", "1 leave 2 out of it, 3 yes", "1: drop 02; 3: yes", "1 yes; no to the rest", "1 yes; skip all"]) {
+        const said = String(answer("workflow", words));
+        expect([words, said]).toEqual([words, expect.stringMatching(/Still open: .*To approve, .*gw approve .*[12]: <your ruling>/)]);
+        expect([words, said.includes("--as-is"), said.includes("rest as recommended")]).toEqual([words, false, false]);
+      }
+      // A function's own text may use a number gw didn't find, so Q2 goes to Build. It is question 2 as likely as not.
+      held("function", "Q2: no; all as recommended", [yes, yes, yes]);
+      held("function", "2: weekly\nQ3: no\nRest as recommended", [yes, "weekly", yes]);
+      expect(answer("function", "Q2: no; all as recommended")).toContain('"Q2: no" → goes to Build as written, and answers none of the open questions');
+      expect(answer("function", "Q2: no; 2: no; rest as recommended")).toEqual([yes, "no", yes]);
+      expect(answer("function", "Q2: no; 1: yes; 3: yes")).toContain("Still open: 2. Email existing customers too?");
+      expect(answer("workflow", "Q2: no; all as recommended")).toContain('"Q2: no" starts with a number that no open decision has');
+    } finally {
+      fn.cleanup();
+    }
+  });
+
+  test("on a plan with its own options, an answer that names another question is shown back with every question", () => {
+    expect(say("1: skip: hold Q2, rest as recommended", DATA)).toContain('1. Which accounts are used as seeds? → "skip: hold Q2"; 2. Skip personal emails? → as recommended: Skip them; 3. Which time zone? → as recommended: America/New_York.');
+    expect(again("1: skip: hold Q2, rest as recommended", true)).toEqual(["skip: hold Q2", ...DATA_ALL.slice(1)]);
+    for (const words of ["1 yes, 3 yes, but not 2", "3 yes, not 2, 1 yes", "1 yes, 3 yes but only after 2 is live", "1 leave 2 out of it, 3 yes", "1: drop 02; 3: yes"]) {
+      const said = String(say(words, DATA));
+      expect([words, said]).toEqual([words, expect.stringMatching(/Still open: 2\. .*To approve, put your decision in: gw approve .*2: <your ruling>/)]);
+      expect([words, said.includes("--as-is")]).toEqual([words, false]);
+    }
   });
 
   test("two different answers to one question are refused, both quoted, however they are written", () => {
