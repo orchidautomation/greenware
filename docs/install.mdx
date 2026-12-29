@@ -223,6 +223,11 @@ A play you approved before the upgrade can be listed too. When its plan doesn't 
 
 A play that has waited at Gate A since v0.20.1 can say `replan needed (planned under 0.20.1)`. Run the `gw reject … --gate A --to plan` command that `gw show <client>/<play>` prints. Greenware plans it again and brings it back to Gate A, where you approve the new plan.
 
+**Two more plays from v0.20.1 or older need one command.** Both say so when you next run them, with the exact command:
+
+- **A play waiting at Gate B:** the approval is refused with `Greenware has no record of audit.json, audit.md and build.json from when Audit passed`, because the older version didn't keep one. `gw reject <client>/<play> --gate B --to verify --comment '<why>'` verifies and audits the same draft again and brings it back to Gate B ([details](/reference/troubleshooting#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on)).
+- **A play whose Build was cut off:** `gw retry` stops with `Greenware can't tell which Clay calls it made, because an older gw began it`. Look in Clay for what the message lists, then run the `gw retry … --looked <code>` command it prints.
+
 **Plays in flight from v0.9.0.** A workflow play specced before v0.10.0 has a contract with no `pathNode` on its assertions, which Verify now requires. Greenware checks for it before it runs any stage after Gate A, stops the play `blocked` with no credits spent, and names the fix: `gw reopen <client>/<play> --gate A --comment '<why>'` sends it back to Spec, then Plan, and Gate A asks you to approve again. A play still at Gate A is caught when you approve; reject it with `--to spec`.
 
 Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.
