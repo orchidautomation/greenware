@@ -2,12 +2,13 @@
 #
 #   gh workflow run release.yml -f tag=v0.18.0 [-f notes="$(cat notes.md)"]
 #
-# Started by hand only. `check` (read-only) verifies main is at the commit, src/version.ts matches the tag, the tag
-# doesn't exist yet, and the full suite passes (`bun run check`, the nightly suite). `publish` runs in the `release`
-# environment, which must require Brandon's review: the run waits for his approval in GitHub, and `publish` refuses
-# to run when the environment has no required reviewer, so a missing setting can't publish unreviewed. It then tags
-# the checked commit and uploads the two files the installer and `gw update` use, like scripts/release.sh (which
-# stays the local fallback).
+# Started by hand only. `check` (read-only) verifies main is at the commit, src/version.ts matches the tag and the tag
+# doesn't exist yet. `typecheck` and `test` then run the whole suite on that exact commit, in the ten parts CI uses
+# (scripts/ci/split-tests.ts): in one job it takes over three hours. `publish` starts only when all of them passed.
+# It runs in the `release` environment, which must require Brandon's review: the run waits for his approval in
+# GitHub, and `publish` refuses to run when the environment has no required reviewer, so a missing setting can't
+# publish unreviewed. It then tags the checked commit and uploads the two files the installer and `gw update` use,
+# like scripts/release.sh (which stays the local fallback).
 name: Release
 
 on:
@@ -32,7 +33,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     steps:
@@ -51,14 +52,47 @@ jobs:
           [ "v$v" = "$TAG" ] || { echo "::error::src/version.ts says $v, not ${TAG#v}"; exit 1; }
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then echo "::error::$TAG already exists"; exit 1; fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  typecheck:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: bun run typecheck
+
+  # Every test file runs in exactly one part. A part that fails doesn't stop the others, so one run names every failure.
+  test:
+    name: test (${{ matrix.part }}/10)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - env:
+          PART: ${{ matrix.part }}/10
+        run: |
+          files=$(bun scripts/ci/split-tests.ts "$PART" all)
+          bun test $files
 
   publish:
-    needs: check
+    needs: [check, typecheck, test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release

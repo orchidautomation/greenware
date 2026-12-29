@@ -43,6 +43,24 @@ test("every job runs on its runner variable, and a fork's pull request defaults 
   expect(workflow(".github/workflows/pullfrog-autofix.yml").jobs.decide.if).toStartWith(`${SAME_REPO_RUN} && (`);
 });
 
+// The suite outgrew one job: on 2026-12-28 its ten parts took 203 minutes together, and a job here had 45.
+test("a release runs every test and the typecheck on the commit it tags, and publishes only when all of them passed", () => {
+  const jobs = workflow(RELEASE).jobs;
+  expect(jobs.publish.needs.sort()).toEqual(["check", "test", "typecheck"]);
+  // An `if` could publish past a failed part.
+  for (const name of ["typecheck", "test", "publish"]) expect(`${name} if: ${jobs[name].if}`).toBe(`${name} if: undefined`);
+  for (const name of ["typecheck", "test"]) expect(jobs[name]["continue-on-error"]).toBeUndefined();
+  const uses = (name: string) => jobs[name].steps.find((s: { uses?: string }) => s.uses?.startsWith("actions/checkout@")).with.ref;
+  for (const name of ["typecheck", "test", "publish"]) expect(`${name}: ${uses(name)}`).toBe(`${name}: \${{ needs.check.outputs.sha }}`);
+
+  const parts: number[] = jobs.test.strategy.matrix.part;
+  const run = jobs.test.steps.find((s: { env?: { PART?: string } }) => s.env?.PART);
+  expect(parts).toEqual(Array.from({ length: parts.length }, (_, i) => i + 1));
+  expect(run.env.PART).toBe(`\${{ matrix.part }}/${parts.length}`);
+  expect(run.run).toContain('split-tests.ts "$PART" all');
+  expect(jobs.typecheck.steps.at(-1).run).toBe("bun run typecheck");
+});
+
 // The watcher's check job installs and runs a package downloaded from npm, so it holds no write permission; only the
 // job that opens the issue may write, and only issues.
 test("the Clay CLI watch's check job can't write, and its report job can write only issues", () => {
