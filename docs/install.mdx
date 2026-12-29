@@ -48,7 +48,7 @@ Read the script first if you like: [scripts/install.sh](https://github.com/orchi
 | `GREENWARE_NO_PROFILE=1` | Leave your shell's PATH alone |
 | `GREENWARE_TARBALL` | Install a local `greenware.tar.gz` instead of downloading (maintainers) |
 
-The install command above always gets the newest release. To stay on one release instead (in CI, say), name it: `curl -fsSL greenware.sh | sh -s -- v0.20.1`. [The releases page](https://github.com/orchidautomation/greenware/releases) lists them.
+The install command above always gets the newest release. To stay on one release instead (in CI, say), name it: `curl -fsSL greenware.sh | sh -s -- v0.21.0`. [The releases page](https://github.com/orchidautomation/greenware/releases) lists them.
 
 ## Guided setup: gw start
 
@@ -158,7 +158,7 @@ To hack on Greenware itself:
 ```bash
 git clone https://github.com/orchidautomation/greenware greenware && cd greenware && bun install
 bun link                  # puts `gw` on your PATH (~/.bun/bin)
-bun run check             # typecheck + every test (10+ minutes)
+bun run check             # typecheck + every test (over three hours)
 bun run check:changed     # typecheck + only the tests your change reaches
 ```
 

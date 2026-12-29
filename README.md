@@ -74,7 +74,7 @@ The docs are also here in the repo under [docs/](docs/), and the site serves `ll
 ```bash
 git clone https://github.com/orchidautomation/greenware greenware && cd greenware && bun install
 bun link              # puts `gw` on your PATH (~/.bun/bin)
-bun run check         # typecheck + every test (10+ minutes)
+bun run check         # typecheck + every test (over three hours)
 bun run check:changed # typecheck + only the tests your change reaches
 ```
 

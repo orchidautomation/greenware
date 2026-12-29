@@ -174,7 +174,7 @@ cp ~/.greenware/app/examples/automation/factory-check.yml ~/factory/.github/work
 
 It does three things:
 
-1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.20.1`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_SKILLS`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
+1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.21.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_SKILLS`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
 2. **Loads every factory file.** `gw status` names a `factory.yaml` or a play's `state.json` that doesn't load, then `gw client standards` and `gw client decisions` run for each client. `gw status` also warns that every play "can't be run here", because a clone never holds the signing secret; the check expects that and ignores it. A hand edit that breaks a file fails the push, not next morning's cron.
 3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine. To try a newer release, change the version in the file.
 
