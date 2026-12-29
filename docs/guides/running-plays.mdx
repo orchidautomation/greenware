@@ -1547,6 +1547,8 @@ gw reject acme/lookalikes-01 --gate A --comment 'Plan limit: cap 25 -> 10' --app
 
 ## Build, Verify, Audit
 
+Each stage agent can run `gw validate <client>/<play>` before it finishes: it runs the same validator the engine runs after the stage, prints the errors, and changes nothing (no Clay call, no credits). The stage prompts ask the agent to repeat it until it reports no problems, so a missing `tool` or a duplicate name is fixed before the stage ends instead of costing an attempt.
+
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, step-tested, failed or unverified ([what each check was confirmed by](#what-each-check-was-confirmed-by)). Real records run first, and the rows Greenware invents run last. When the first step fails on every real record, none of them counts as tested, and Build is sent the error once.
   It tests [a sample of the source](#a-sample-of-the-source), never all of it by default.

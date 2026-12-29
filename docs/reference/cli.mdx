@@ -1100,6 +1100,22 @@ A `note` is something it couldn't compare, said below the client's line and coun
 
 A play stopped by [`gw pause`](#gw-pause) is listed as paused, and raises nothing, only when this check read everything that can start it (its triggers, the live workflows that call it, the schedules that name it) and all of it is stopped. A finished play whose publish record is missing or can't be read is an error, not a play to skip. It exits `1` when anything couldn't be read, a whole workflow or a part of it such as a called function; that shows as "couldn't check" in the inbox and with `--quiet`, never as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?, notes?, unread?, paused?, functions?}], found?, unreadSince?}` per client, where `unread` is the notes that are a failed read, `found` says since when each item has waited, `paused` says who paused it and when, and `functions` lists the function ids the play's live graph calls.
 
+### gw validate
+
+```bash
+gw validate <client>/<play> [--json]
+```
+
+Runs the current stage's own validator and prints the errors the engine would fail that stage on, without running the stage or changing anything. It is for stage agents: the same checks back the engine's validation after a stage, so the two can't disagree. It makes no Clay call and spends no credits, and it writes nothing: only a stage's agent or a person can run it. Run it after writing the stage's files and fix what it reports until it exits `0`. It exits `1` when the files fail. `--json`: `{ref, stage, ok, errors}`.
+
+```txt
+$ gw validate acme/lookalikes-01
+2 problems in acme/lookalikes-01 (Spec + Contract):
+  contract.json: assertions.2.tool: Invalid input: expected string, received undefined
+  contract.json: A4 needs the planned node name (pathNode) real rows must reach
+next: gw validate acme/lookalikes-01   # again after fixing
+```
+
 ### gw status
 
 ```bash
@@ -1523,6 +1539,12 @@ Change who they reach? [y/N] ›
 ```
 
 Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
+
+`gw clay workflows nodes create <wf> --input-dir <dir>` is a Greenware extension that creates every `*.json` node file in `<dir>` in file-name order, each through the same guarded Clay create. In a later file, a `sourceNode` or `sourceNodeId` naming an earlier file's stem or node name is replaced with the id Clay created for that step. It stops at the first failure; nodes already in the workflow by name are skipped, so a rerun carries on without duplicates. It prints `{created: [{file, name, nodeId}], skipped: [...]}`. Build uses it to create all its nodes at once instead of one command per step.
+
+```bash
+gw clay workflows nodes create wf_abc123 --input-dir build/
+```
 
 ```bash
 gw clay --client acme audiences list --entity-type companies

@@ -376,10 +376,11 @@ export function repsPlanErrors(f: Factory, play: PlayRef): string[] {
 
 /** The same when the client's deals may have a new field since their fields were last listed: they are read again (free) before the plan is refused for asking for one. */
 export async function repsPlanErrorsNow(f: Factory, play: PlayState): Promise<string[]> {
-  const errors = repsPlanErrors(f, play);
+  const nobody = async () => (await import("./plan-nobody.ts")).planNobodyFunctionErrors(f, play);
+  const errors = [...repsPlanErrors(f, play), ...(await nobody())];
   if (!errors.some((e) => e.startsWith("prereqs.json asks Clay for "))) return errors;
   await repsPart.collect(f, loadClient(f, play.client));
-  return repsPlanErrors(f, play);
+  return [...repsPlanErrors(f, play), ...(await nobody())];
 }
 
 /** Why a plan that hands work to reps can't go on: their list can't be read. Null for every other play, which doesn't need it. */

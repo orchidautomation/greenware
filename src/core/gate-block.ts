@@ -1783,7 +1783,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     workbook: conversionLines(dir),
     groups: {
-      lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play, "problem" in list ? undefined : list.reps).map((text) => ({ text, tone: "warn" as const })), ownersFrom: ownersFromLine(f, play),
+      lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(f, play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play, "problem" in list ? undefined : list.reps).map((text) => ({ text, tone: "warn" as const })), ownersFrom: ownersFromLine(f, play),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
       suppression: unusedSuppressionLines(f, play, "A"), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },

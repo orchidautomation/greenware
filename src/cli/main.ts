@@ -150,6 +150,10 @@ Run and watch
       cached for gw inbox. --quiet: print only when a live play needs a person,
       for cron. No credits spent; every call goes to the client's ledger. Exit 1
       when one couldn't be read
+  gw validate <client>/<play> [--json]
+      run the current stage's own validator and print its errors
+      read-only, with no Clay calls and no credits: run it and fix what it finds
+      before you finish a stage. Exit 1 when the files fail
   gw show <client>/<play> [--details | --requests] [--json]
       one play in full, with its next step
       (state, artifacts, questions, the run, the last errors). At a gate: what
@@ -1780,6 +1784,24 @@ async function main(argv: string[], io: Io): Promise<number> {
         console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`) : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
       }
       return damaged.length || unverified.length ? 1 : 0;
+    }
+    case "validate": {
+      const ref = existingPlay(f, need(p.positional[0], "play"));
+      const play = loadPlay(f, ref);
+      const { stageCheck } = await import("../core/stage-check.ts");
+      const errors = stageCheck(f, play);
+      if (io.json) {
+        io.emit({ ref: refString(play), stage: play.stage, ok: !errors.length, errors });
+        return errors.length ? 1 : 0;
+      }
+      if (!errors.length) {
+        io.print(`✓ ${refString(play)} (${stageDef(play.stage).title}): no problems found.`);
+        return 0;
+      }
+      io.print(`${errors.length} problem${errors.length === 1 ? "" : "s"} in ${refString(play)} (${stageDef(play.stage).title}):`);
+      for (const e of errors) io.print(`  ${e}`);
+      io.print(nextLine(`gw validate ${refString(play)}`, "again after fixing"));
+      return 1;
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f), p.bool("details"), p.bool("requests"));

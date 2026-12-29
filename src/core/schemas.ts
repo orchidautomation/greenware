@@ -342,6 +342,8 @@ export const PlayState = z.object({
     errors: z.array(z.string()),
     unseen: z.boolean(),
     kept: z.object({ waiveGold: z.string().optional(), gaps: z.array(z.string()), todos: z.array(z.object({ key: z.string(), what: z.string() })), tables: z.array(z.string()) }),
+    /** The plan's Graph rows when Build sent it back, to show only what changed on the replan (GitHub #464). */
+    rows: z.array(z.object({ name: z.string(), type: z.string().nullable(), goes: z.array(z.object({ to: z.string(), on: z.string().nullable() })), gets: z.string() })).optional(),
   }).optional(),
   /** The workflow a reopening found deleted in Clay: until Build has recorded another one, it makes a new one (ORCHID-794). */
   builtGone: z.string().optional(),

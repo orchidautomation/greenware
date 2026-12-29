@@ -1,7 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { classify } from "../clay/classes.ts";
 import { argParts, type ClayCallResult, clayx, errorEnvelope, EXIT_DENIED, factoryAudiences } from "../clay/clayx.ts";
 import { assertStageContext, ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../clay/target.ts";
-import { loadFactory } from "../core/factory.ts";
+import { loadFactory, type Factory } from "../core/factory.ts";
 import { checkedAudienceUpdate, PersonNeeded, StartRefused } from "../core/live-lists.ts";
 import { hideClayAnswer } from "../core/private-data.ts";
 
@@ -27,12 +29,103 @@ export function shownAnswer(r: ClayCallResult): GwClayResult {
  *
  * A person's new filter for an audience live plays run on throws PersonNeeded until `agreed` answers it.
  */
+/** `--input-dir <dir>` on `workflows nodes create`: one call that creates every node file in order (GitHub #463). */
+function bulkCreateFlag(args: string[]): { wf: string; dir: string; rest: string[] } | null {
+  if (args.slice(0, 3).join(" ") !== "workflows nodes create") return null;
+  const at = args.findIndex((a) => a === "--input-dir" || a.startsWith("--input-dir="));
+  if (at < 0) return null;
+  const inline = args[at]!.startsWith("--input-dir=");
+  const dir = inline ? args[at]!.slice("--input-dir=".length) : (args[at + 1] ?? "");
+  const rest = args.filter((_, i) => i !== at && !(!inline && i === at + 1));
+  return { wf: rest[3] ?? "", dir, rest };
+}
+
+/** Replace a `sourceNode` / `sourceNodeId` naming an earlier step (by file stem or node name) with the id just created. */
+function resolveNodeRefs(value: unknown, ids: Map<string, string>): unknown {
+  if (Array.isArray(value)) return value.map((x) => resolveNodeRefs(x, ids));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if ((k === "sourceNode" || k === "sourceNodeId") && typeof v === "string") {
+      const maybe = ids.get(v) ?? ids.get(v.toLowerCase());
+      out[k] = maybe ?? resolveNodeRefs(v, ids);
+    } else out[k] = resolveNodeRefs(v, ids);
+  }
+  return out;
+}
+
+export function bulkCreateNodes(f: Factory, t: NonNullable<ReturnType<typeof resolveClayTarget>>, bulk: { wf: string; dir: string; rest: string[] }): GwClayResult {
+  const { wf, dir } = bulk;
+  if (!wf || !dir) return { exitCode: 2, stdout: "", stderr: errorEnvelope("usage", "gw clay workflows nodes create <wf> --input-dir <dir> needs a workflow and a folder of node JSON files") };
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((x) => x.endsWith(".json")).sort();
+  } catch (e) {
+    return { exitCode: 2, stdout: "", stderr: errorEnvelope("file_unreadable", `couldn't read the node folder ${dir}: ${(e as Error).message}`) };
+  }
+  const o = { factory: f, client: t.client, stage: t.stage, play: t.play, mode: f.config.clay };
+  const ids = new Map<string, string>();
+  const existing = new Map<string, string>();
+  try {
+    const g = clayx(["workflows", "graph", "get", wf, "--mode", "full"], o);
+    if (g.exitCode === 0) {
+      const body = JSON.parse(g.stdout) as { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }>; summary?: { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown }> } };
+      for (const n of [...(body.nodes ?? []), ...(body.summary?.nodes ?? [])]) {
+        const id = typeof n.id === "string" ? n.id : typeof n.nodeId === "string" ? n.nodeId : "";
+        const name = typeof n.name === "string" ? n.name : "";
+        if (id && name) existing.set(name.toLowerCase(), id);
+      }
+    }
+  } catch {
+    // A graph that can't be read only means no existing step is skipped; creating each step says why soon.
+  }
+  const created: Array<{ file: string; name: string; nodeId: string }> = [];
+  const skipped: Array<{ file: string; name: string; nodeId: string }> = [];
+  for (const file of files) {
+    const stem = file.replace(/\.json$/, "");
+    let payload: unknown;
+    try {
+      payload = JSON.parse(readFileSync(join(dir, file), "utf8"));
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("not a JSON object");
+    } catch (e) {
+      return { exitCode: 2, stdout: JSON.stringify({ created, skipped }), stderr: errorEnvelope("file_unreadable", `${join(dir, file)}: ${(e as Error).message}`) };
+    }
+    const obj = payload as Record<string, unknown>;
+    const name = typeof obj.name === "string" && obj.name.trim() ? obj.name : stem;
+    const prior = existing.get(name.toLowerCase());
+    if (prior) {
+      ids.set(stem.toLowerCase(), prior);
+      ids.set(name.toLowerCase(), prior);
+      skipped.push({ file, name, nodeId: prior });
+      continue;
+    }
+    const resolved = resolveNodeRefs(obj, ids);
+    const r = clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify(resolved)], o);
+    if (r.exitCode !== 0) return { exitCode: r.exitCode, stdout: JSON.stringify({ created, skipped }), stderr: r.stderr || errorEnvelope("failed", `creating ${file} failed`) };
+    let nodeId = "";
+    try {
+      const answer = JSON.parse(r.stdout) as { nodeId?: unknown; id?: unknown };
+      nodeId = typeof answer.nodeId === "string" ? answer.nodeId : typeof answer.id === "string" ? answer.id : "";
+    } catch {
+      // A caller that got a node back without JSON still has it made; the next read finds its id.
+    }
+    if (nodeId) {
+      ids.set(stem.toLowerCase(), nodeId);
+      ids.set(name.toLowerCase(), nodeId);
+    }
+    created.push({ file, name, nodeId });
+  }
+  return { exitCode: 0, stdout: `${JSON.stringify({ created, skipped })}\n`, stderr: "" };
+}
+
 export function gwClay(rest: string[], agreed?: string): GwClayResult {
   const f = loadFactory();
   try {
     const { client, rest: args } = splitClientFlag(rest);
     const t = resolveClayTarget(f, { GW_PLAY: process.env.GW_PLAY, GW_STAGE: process.env.GW_STAGE, GW_CLIENT: process.env.GW_CLIENT }, { client });
     assertStageContext(f, t, process.env.GW_STAGE_PROOF);
+    const bulk = bulkCreateFlag(args);
+    if (bulk) return bulkCreateNodes(f, t, bulk);
     // One this factory didn't make is refused by clayx whatever the answer, so nobody is asked about it.
     const { path } = classify(args);
     const checked = t.stage === "human" && path.join(" ") === "audiences update" && factoryAudiences(f, t.client).some((a) => argParts(args, path.length).positionals.includes(a.id));

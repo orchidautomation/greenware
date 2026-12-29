@@ -12,7 +12,7 @@ import { quoted } from "./printable.ts";
 import { listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { ADVISED, splitAdvice } from "./advice.ts";
 import { saysNoPastResults } from "./no-data.ts";
-import { differencesReadOut } from "./plan-graph.ts";
+import { differencesReadOut, planRows } from "./plan-graph.ts";
 import { isGateYes, linesOf, oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
@@ -715,8 +715,30 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
   return later.length ? [{ text: "You chose these at Gate A for after go-live. This version doesn't do them:", tone: "heading" }, ...later.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
-/** Gate A of a play that went back to Plan by itself: why the person sees it again. What was kept of their earlier approval is on the list. */
-export const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unseen ? [{ text: play.replanned.why, tone: "warn" }] : []);
+/**
+ * Gate A of a play that went back to Plan by itself: why the person sees it again, and when the replan changed only
+ * the "Who gets it" column, just those cells (GitHub #464). What was kept of their earlier approval is on the list.
+ */
+export function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
+  const r = play.replanned;
+  if (!r?.unseen) return [];
+  const out: ReviewLine[] = [{ text: r.why, tone: "warn" }];
+  if (!r.rows?.length) return out;
+  const dir = playDir(f, play);
+  if (!existsSync(join(dir, "plan.md"))) return out;
+  const now = planRows(readFileSync(join(dir, "plan.md"), "utf8"));
+  if (!now) return out;
+  type Row = { name: string; type: string | null; goes: Array<{ to: string; on: string | null }>; gets: string };
+  const old: Row[] = r.rows.map((x) => ({ name: x.name, type: x.type, goes: x.goes.map((g) => ({ to: g.to, on: g.on })), gets: x.gets ?? "" }));
+  const current: Row[] = now.map((x) => ({ name: x.name, type: x.type, goes: x.goes.map((g) => ({ to: g.to, on: g.on })), gets: x.gets ?? "" }));
+  const shape = (rows: Row[]) => JSON.stringify(rows.map((x) => [x.name, x.type, x.goes.map((g) => [g.to, g.on])]));
+  if (shape(old) !== shape(current)) return out;
+  const changed = old.filter((x, i) => x.gets !== (current[i]?.gets ?? ""));
+  if (!changed.length) return out;
+  out.push({ text: 'Only "Who gets it" changed from the plan you approved:', tone: "heading" });
+  for (const x of changed) out.push({ text: `  ${x.name}: ${x.gets || "—"} → ${current.find((n) => n.name === x.name)?.gets || "—"}`, tone: "warn" });
+  return out;
+}
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
