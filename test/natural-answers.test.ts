@@ -323,6 +323,7 @@ describe("nothing is guessed", () => {
           ...["skip!!", "Skip…", "just skip", "_skip_", "skip?", "no whatever", "nope, whatever", "as recommended, no", "don't care"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
           ...["nope, whatever", "sorry no whatever", "as recommended, no"].map((no) => [`1 yes, 2 ${no}, 3 yes`, "yes", yes, "yes"]),
           ["1: drop 2; rest as recommended", "drop 2", yes, yes],
+          ["1: leave 2 out of it; rest as recommended", "leave 2 out of it", yes, yes],
           ["1: drop 2; 2, 3: yes", "drop 2", "yes", "yes"],
           // Another question's number inside an answer, though that question has a yes of its own.
           ["1 yes, 2 yes, 3 yes, but not 2", "yes", "yes", "yes, but not 2"],
@@ -341,7 +342,7 @@ describe("nothing is guessed", () => {
         ]) for (const reviewed of [false, true]) expect([kind, words, answer(kind, words!, undefined, reviewed)]).toEqual([kind, words, answers]);
       }
       // With a question left open, the command asks for its answer: it never takes the recommendation the person may have turned down.
-      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes", "1: yes; 3: yes; not 2", "1 yes, 3 yes but only after 2 is live", "1 yes; no to the rest", "1 yes; skip all"]) {
+      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes", "1: yes; 3: yes; not 2", "1 yes, 3 yes but only after 2 is live", "1 leave 2 out of it, 3 yes", "1: drop 02; 3: yes", "1 yes; no to the rest", "1 yes; skip all"]) {
         const said = String(answer("workflow", words));
         expect([words, said]).toEqual([words, expect.stringMatching(/Still open: .*To approve, .*gw approve .*[12]: <your ruling>/)]);
         expect([words, said.includes("--as-is"), said.includes("rest as recommended")]).toEqual([words, false, false]);
@@ -361,7 +362,7 @@ describe("nothing is guessed", () => {
   test("on a plan with its own options, an answer that names another question is shown back with every question", () => {
     expect(say("1: skip: hold Q2, rest as recommended", DATA)).toContain('1. Which accounts are used as seeds? → "skip: hold Q2"; 2. Skip personal emails? → as recommended: Skip them; 3. Which time zone? → as recommended: America/New_York.');
     expect(again("1: skip: hold Q2, rest as recommended", true)).toEqual(["skip: hold Q2", ...DATA_ALL.slice(1)]);
-    for (const words of ["1 yes, 3 yes, but not 2", "3 yes, not 2, 1 yes", "1 yes, 3 yes but only after 2 is live"]) {
+    for (const words of ["1 yes, 3 yes, but not 2", "3 yes, not 2, 1 yes", "1 yes, 3 yes but only after 2 is live", "1 leave 2 out of it, 3 yes", "1: drop 02; 3: yes"]) {
       const said = String(say(words, DATA));
       expect([words, said]).toEqual([words, expect.stringMatching(/Still open: 2\. .*To approve, put your decision in: gw approve .*2: <your ruling>/)]);
       expect([words, said.includes("--as-is")]).toEqual([words, false]);

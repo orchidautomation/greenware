@@ -1630,8 +1630,8 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
     const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]\d+)\b/i.test(answer);
     if (said.names.length > 1 && !chosen && (goesOn || !colon({ text, line }))) return true;
-    // Another question named inside this answer, by its number or key. An amount ("within 2 weeks") names none.
-    const names = (d: OpenDecision) => !said.names.includes(d.name) && [d.name, ...keysOf(d)].some((name) => [...answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(answer.slice(m.index + m[0].length).replace(/^\s*out\b/i, "").trim())));
+    // Another question named inside this answer, by its number or key. An amount ("within 2 weeks") names none; "leave 2 out of it" does.
+    const names = (d: OpenDecision) => !said.names.includes(d.name) && [d.name, ...keysOf(d)].some((name) => [...answer.matchAll(new RegExp(String.raw`(?<![\w.])0*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => /^\s*out\b/i.test(answer.slice(m.index + m[0].length)) || !counted(answer.slice(m.index + m[0].length).trim())));
     // "1 yes, 2 yes, 3 yes, but not 2", where that question would get a yes; and "1: yes, but not 2; rest as recommended".
     const saysYes = (d: OpenDecision) => typed.some((x) => x.said?.names.includes(d.name) && (plainYes(x.said.answer) || classifyReply(x.said.answer) === "default"));
     if (!chosen && open.some((d) => names(d) && ((!colon({ text, line }) && saysYes(d)) || (!own(d) && (saysYes(d) || typed.some((x) => x.said && !x.said.label)))))) return true;
@@ -1957,7 +1957,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const doubt = sorted.doubt || (missing.length > 0 && sortWords(state, [...sorted.rulings, ...sorted.confirm.map((c) => c.line), "rest as recommended"].join("\n"), pending, open).doubt);
   // "1: yes; 3: yes; not 2" or "1 yes; no to the rest": a line that is about question 2, and is no answer gw can read.
   const left = sorted.refused.filter((l) => !sorted.confirm.some((c) => c.line === l));
-  const named = (d: OpenDecision) => left.some((l) => /\b(?:rest|others?|else|all|everything)\b/i.test(l) || [d.name, ...keysOf(d)].some((n) => new RegExp(String.raw`(?<![\w.])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "i").test(l)));
+  const named = (d: OpenDecision) => left.some((l) => /\b(?:rest|others?|else|all|everything)\b/i.test(l) || [d.name, ...keysOf(d)].some((n) => new RegExp(String.raw`(?<![\w.])0*${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "i").test(l)));
   const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length || doubt || named(d));
   const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
