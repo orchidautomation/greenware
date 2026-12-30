@@ -986,7 +986,7 @@ function contractAssertions(dir: string): Array<{ id: string; tool: string; kind
   return raw.assertions.flatMap((a) => {
     const parsed = Assertion.safeParse(a);
     // The engine compares a cost cap with metered spend itself, so it needs no test rows.
-    return parsed.success && !costCap(parsed.data.statement) ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
+    return parsed.success && !costCap(parsed.data.statement) ? [{ id: parsed.data.id, tool: parsed.data.tool ?? "", kind: parsed.data.kind }] : [];
   });
 }
 
@@ -1041,6 +1041,8 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
     if (target.kind === "none" && !triggers.length && scope.triggerRows?.some((r) => foldName(r) === foldName(String(a.pathNode)))) continue; // the missing triggers are reported instead
     if (target.kind === "none") {
       errors.push(`contract.json: ${id} names pathNode ${JSON.stringify(a.pathNode)}, which no row of plan.md's "## Graph" table names. Give the node that proves ${id} exactly that name in the table, or set ${id}'s pathNode to a name the plan has: ${pathNodeChoices(scope)}`);
+    } else if (target.kind === "ambiguous" && target.sharedTrigger) {
+      errors.push(`contract.json: ${id}: the plan calls both a step and its trigger ${JSON.stringify(target.sharedTrigger)}. Rename one of them everywhere it appears: the numbered trigger step, workflow.mmd, prereqs.json and the Graph table`);
     } else if (target.kind === "ambiguous") {
       errors.push(`contract.json: ${id} names pathNode ${JSON.stringify(a.pathNode)}, which fits more than one of the plan's names (${target.matches.join(", ")}). Set ${id}'s pathNode to exactly one of them`);
     }

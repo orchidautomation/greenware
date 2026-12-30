@@ -615,3 +615,21 @@ export function madeEventsPrompt(f: Factory, play: PlayState): string {
 - Write "${what}", never "real events". Don't copy a name or an email from a row into any file.
 - Add no rows to this trigger, and ask nobody for events.\n`;
 }
+
+/** What a Verify run was tested on when it is signal events, in the engine's words; null when it wasn't or no record exists. */
+export function testedOnMade(f: Factory, play: PlayState): string | null {
+  const file = join(playDir(f, play), "verification.json");
+  const rec = loadMadeEvents(f, play);
+  if (play.deliverable !== "workflow" || !rec || !existsSync(file)) return null;
+  const { runs } = readJson(file, Verification);
+  if (rec.source === "none" && !runs.length) return "not tested on any signal event";
+  return madeEventsText(f, play, runs.map((r) => r.rowId));
+}
+
+/** The operator docs say what the workflow was tested on in the engine's words, so made events never read as observed ones. */
+export function madeEventDocErrors(f: Factory, play: PlayState): string[] {
+  const tested = testedOnMade(f, play);
+  if (!tested) return [];
+  const readme = readFileSync(join(playDir(f, play), "deliverables", "README.md"), "utf8").replace(/\s+/g, " ");
+  return readme.toLowerCase().includes(tested.toLowerCase()) ? [] : [`deliverables/README.md must say the workflow was "${tested}"${tested.startsWith("not") ? "" : ": those events were made, not observed"}`];
+}

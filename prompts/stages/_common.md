@@ -89,6 +89,7 @@ What the client or the person running this play said, quoted whole. It tells you
 6. Order of gates in any design: suppression and exclusions → cheap filters → AI judgment → paid enrichment → writes. Never write outside Clay before Gate B.
 7. Be concise. These files are read by people at a gate; write for a busy GTM engineer.
 8. When done, stop. Do not start the next stage.
+9. Before you finish, run `gw validate {{play}}` and fix what it finds. It runs this stage's own validator, read-only, with no Clay call and no credits; the engine still validates after you. Repeat until it reports no problems.
 
 Required headings by file:
 {{headings}}

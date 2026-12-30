@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftWrites, leavesClay } from "../src/core/draft-reach.ts";
+import { draftWrites, leavesClay, snapshotGraph } from "../src/core/draft-reach.ts";
 import { addressOf, httpCall, testBodyOf } from "../src/core/http-step.ts";
 import { liveSteps, ungatedWrites } from "../src/core/made-guard.ts";
 
@@ -75,6 +75,32 @@ test("a method said in another shape is found, and a shape Greenware doesn't ful
     expect(ungatedWrites(draft(http(inputs)), facts, false)).toEqual([]);
   }
   expect(reads(http({ ...GET, url: { type: "reference", expression: "https://api.example.com/v1/{{domain}}" } }))).toBe(true);
+});
+
+test("a published version's toolData is read as graph get's tool, so a fixed GET stays a read (GitHub #465)", () => {
+  const answer = {
+    id: "snap_1",
+    workflow: { id: "wf_1" },
+    edges: [],
+    nodes: [{
+      id: "nd_1", name: "Look up", nodeType: "tool",
+      tools: [{
+        toolType: "clay_action",
+        toolData: { type: "clay_action", actionPackageId: "pkg_clay", actionKey: "http-api-v2", parameters: { method: { type: "select", displayName: "Method" }, url: { type: "text" }, headers: { type: "text" } } },
+        inputMappingConfig: { method: lit("GET"), url: lit("https://dns.google/resolve/{{domain}}") },
+      }],
+    }],
+  };
+  const graph = snapshotGraph(answer, "wf_1", "snap_1")!;
+  const node = graph.nodes[0]!;
+  expect(httpCall(node, "http-api-v2").does).toBe("reads");
+  expect(draftWrites(graph, null, facts).some((w) => w.kind === "sends")).toBe(false);
+  // The same shape as graph get gives the same answer.
+  const flat = { id: "nd_1", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputMappingConfig: { method: lit("GET"), url: lit("https://dns.google/resolve/{{domain}}") } }] };
+  expect(httpCall(flat, "http-api-v2")).toEqual(httpCall(node, "http-api-v2"));
+  // A POST in the same shape still sends.
+  const post = snapshotGraph({ ...answer, nodes: [{ ...answer.nodes[0]!, tools: [{ ...answer.nodes[0]!.tools[0]!, inputMappingConfig: { ...answer.nodes[0]!.tools[0]!.inputMappingConfig, method: lit("POST") } }] }] }, "wf_1", "snap_1")!;
+  expect(draftWrites(post, null, facts).map((w) => w.kind)).toContain("sends");
 });
 
 test("Gate B shows the method and the address of each call, so a webhook doesn't look like a lookup", () => {

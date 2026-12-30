@@ -153,6 +153,16 @@ describe("a pathNode the plan doesn't have is caught at Plan (fix 3)", () => {
     expect(aboutPaths(validateStage("plan", planDir({ A1: `${trigger} trigger` }), config))).toEqual([]);
   });
 
+  test("a step and its trigger sharing a name says to rename one, not to pick one (GitHub #460)", () => {
+    const dir = planDir();
+    const plan = readFileSync(join(dir, "plan.md"), "utf8");
+    writeFileSync(join(dir, "plan.md"), plan.replace('1. Trigger: audience_scheduled, weekly, segment "Closed-won last 45d".', "1. Trigger (audience_scheduled): Suppression check."));
+    const errors = validateStage("plan", dir, config).filter((e) => e.includes("calls both a step and its trigger"));
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toContain('the plan calls both a step and its trigger "Suppression check"');
+    expect(errors[0]).toContain("Rename one of them everywhere it appears: the numbered trigger step, workflow.mmd, prereqs.json and the Graph table");
+  });
+
   test("a name with no match fails with the names it may use, and so does a Graph section without its table", () => {
     const errors = aboutPaths(validateStage("plan", planDir({ A4: "Run output: approved" }), config));
     expect(errors).toHaveLength(1);

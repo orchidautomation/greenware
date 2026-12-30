@@ -124,6 +124,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "bench list": { boolean: ["json"], positionals: [] },
   inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json", "quiet"], positionals: ["<client>"] },
+  validate: { boolean: ["json"], positionals: ["<client>/<play>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
   "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },

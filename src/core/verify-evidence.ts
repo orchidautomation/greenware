@@ -232,7 +232,7 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   const triggers = loadPrereqs(playDir(f, play))?.triggers ?? [];
   if (!triggers.some((t) => t.type === SIGNAL_EVENT_TRIGGER)) return false;
   if (countableTriggers(triggers.filter((t) => t.type !== SIGNAL_EVENT_TRIGGER)).length) return false;
-  return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
+  return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool ?? ""));
 }
 
 /** The nodes of one run. Throws when Clay doesn't show them: a run that can't be read must never pass for one that reached nothing. */

@@ -113,8 +113,9 @@ import { gateBLiveNote } from "./live-workflows.ts";
 import { auditAgain, auditedHashes, auditProblem, auditReads, buildFileGone, buildFileStop, changedDuringAudit, filesSaid } from "./audited.ts";
 import { confirmGuide, datasetRows, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
-import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventDocErrors, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps, testedOnMade } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
+import { stageCheckErrors } from "./stage-check.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungatedWrites } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -1484,23 +1485,6 @@ function testRowsFor(f: Factory, play: PlayState): TestRowFile[] {
 }
 
 /** The engine's words for the made events Verify cited, or null when it cited none. */
-function testedOnMade(f: Factory, play: PlayState): string | null {
-  const file = join(playDir(f, play), "verification.json");
-  const rec = loadMadeEvents(f, play);
-  if (play.deliverable !== "workflow" || !rec || !existsSync(file)) return null;
-  const { runs } = readJson(file, Verification);
-  if (rec.source === "none" && !runs.length) return "not tested on any signal event";
-  return madeEventsText(f, play, runs.map((r) => r.rowId));
-}
-
-/** The operator docs say what the workflow was tested on in the engine's words, so made events never read as observed ones. */
-function madeEventDocErrors(f: Factory, play: PlayState): string[] {
-  const tested = testedOnMade(f, play);
-  if (!tested) return [];
-  const readme = readFileSync(join(playDir(f, play), "deliverables", "README.md"), "utf8").replace(/\s+/g, " ");
-  return readme.toLowerCase().includes(tested.toLowerCase()) ? [] : [`deliverables/README.md must say the workflow was "${tested}"${tested.startsWith("not") ? "" : ": those events were made, not observed"}`];
-}
-
 const suppliedNames = (f: Factory, play: PlayState): Set<string> => new Set(playSettings(f, play).filter((s) => s.value !== null).map((s) => s.name));
 
 function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"): string {
@@ -1933,14 +1917,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
   const completionErrors = result.ok && play.stage === "research" && !unrewritten.length ? completeAudienceResolution(...audienceResolutionInputs(ctx.dir)) : [];
-  const stageErrors = (): string[] => {
-    const found = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
-    // Which standing answers a question is about is checked against the client's own record, which a play's folder doesn't hold.
-    if (play.stage === "clarify" && !found.length) found.push(...standingErrors(f, play.client, loadQuestions(f, ref)!, lastRound(ctx.dir)));
-    if (!completionErrors.length) return found;
-    const uncompleted = new Set(validateAudienceResolution(...audienceResolutionInputs(ctx.dir)));
-    return [...completionErrors, ...found.filter((e) => !uncompleted.has(e))];
-  };
+  const stageErrors = (): string[] => stageCheckErrors(f, play, ctx.dir, completionErrors);
   // A shared artifact this attempt wrote that its readers can't parse, whichever stage owns it (ORCHID-568).
   // A file an earlier flawed attempt of this stage was refused for is judged too: it stays on disk until fixed.
   const schemaErrors = stageArtifactErrors(ctx.dir, artifactsBefore, refusedArtifacts(play));
