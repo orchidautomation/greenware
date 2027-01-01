@@ -88,8 +88,8 @@ test("the checks agent.yaml requires for an agent merge exist", () => {
   // Green PRs merge as they are (RELAY-193); validate on the push to main is the backstop.
   expect(agent.merge.requiredChecks).toEqual(["validate", "pullfrog-approval"]);
   expect(Object.keys(workflow(".github/workflows/ci.yml").jobs)).toContain("validate");
-  // Every size, Critical too, once an independent security review of the head is recorded (ORCHID-783, RELAY-252).
-  expect(agent.merge.sizes).toEqual(["Routine", "Elevated", "Critical"]);
+  // Routine and Elevated only: a human merges every Critical PR.
+  expect(agent.merge.sizes).toEqual(["Routine", "Elevated"]);
 });
 
 test("Brandon still merges what a revert can't undo: releases, deploys, session records and the plugins that follow main", () => {
