@@ -2,7 +2,7 @@ schema: orchid.agent/v2
 # Linear routing for maintainers' agents (orchid-linear reads this). The repository is
 # public, so Linear issues are not mirrored to GitHub issues.
 linear:
-  team: ORCHID
+  team: GW
   githubIssues:
     repository: orchidautomation/greenware
     mode: disabled
