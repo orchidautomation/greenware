@@ -83,7 +83,7 @@ review:
 # The exception: a checkout, or the Herdr plugin installed from GitHub, runs main's src/.
 merge:
   agents: true
-  sizes: [Routine, Elevated, Critical]
+  sizes: [Routine, Elevated]
   requiredChecks: [validate, pullfrog-approval]
   method: merge
 # What Brandon still merges, and nothing else. The gate adds the files that govern merging on its
