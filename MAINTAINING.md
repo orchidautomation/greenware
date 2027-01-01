@@ -158,7 +158,7 @@ Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the scr
 
 ## Merges
 
-`agent.yaml` `merge` lets an agent merge its own PR, Critical ones too, once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A Critical PR, or one that touches `risk.critical` or `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
+`agent.yaml` `merge` lets an agent merge its own Routine or Elevated PR once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. Brandon merges every Critical PR. A Critical PR, or one that touches `risk.critical` or `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
 
 Brandon still merges what `agent.yaml` `brandonMerges` lists (the CI scripts, the release script, greenware.sh and its deploy config, where private session records go, and the plugins' hooks and manifests) and the files that govern merging, which the gate adds itself (`agent.yaml`, `AGENTS.md`, workflows and agent settings). To stop one PR from being merged by an agent, add `do-not-merge`.
 
