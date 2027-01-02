@@ -5,7 +5,7 @@ Greenware is an open-source, local-first factory that takes a GTM engineer's raw
 ## Routing
 
 - Check commands, risk paths, shared files, the verify skill, the merge rules and Linear routing: `agent.yaml`. The Linear project is Greenware.
-- Maintainers' agents: when the Orchid Relay skills are installed (`orchid-work`, `orchid-linear`, `orchid-pr`, `orchid-review`, `orchid-history`), load the matching one first and follow it without being asked. Every task follows `orchid-work`: a Linear issue, a plan published on it, then the build; PRs follow `orchid-pr` and link the issue key.
+- Maintainers' agents: when the Orchid Relay skills are installed (`orchid-work`, `orchid-linear`, `orchid-pr`, `orchid-review`), load the matching one first and follow it without being asked. Every task follows `orchid-work`: a Linear issue, a plan published on it unless the work is Routine (which has no written plan), then the build; PRs follow `orchid-pr` and link the issue key.
 - Everyone else: the Orchid skills and Linear are optional. If they aren't installed, skip that bullet; this file and `agent.yaml` are all you need, and nothing here assumes Linear access. Without Linear, write a larger change's plan to `.agent-artifacts/plan.md` (gitignored).
 - CI, runners, Pullfrog, labels and what branch protection should require: `MAINTAINING.md`.
 
